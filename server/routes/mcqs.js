@@ -70,10 +70,10 @@ router.get('/meta', async (_req, res, next) => {
   try {
     const [totalRes, booksRes, unitsRes, chaptersRes, topicsRes, mcqTagsRes, taxRes] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS total FROM mcqs WHERE status = 'published'`),
-      pool.query(`SELECT book AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' GROUP BY book ORDER BY book ASC`),
-      pool.query(`SELECT unit AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' GROUP BY unit ORDER BY unit ASC`),
-      pool.query(`SELECT chapter AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' GROUP BY chapter ORDER BY chapter ASC`),
-      pool.query(`SELECT unit_topic AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' GROUP BY unit_topic ORDER BY unit_topic ASC`),
+      pool.query(`SELECT book AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND book <> '' GROUP BY book ORDER BY book ASC`),
+      pool.query(`SELECT unit AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND unit <> '' GROUP BY unit ORDER BY unit ASC`),
+      pool.query(`SELECT chapter AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND chapter <> '' GROUP BY chapter ORDER BY chapter ASC`),
+      pool.query(`SELECT unit_topic AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND unit_topic <> '' GROUP BY unit_topic ORDER BY unit_topic ASC`),
       pool.query(`SELECT DISTINCT UNNEST(tags) AS name FROM mcqs WHERE status = 'published' ORDER BY name ASC`),
       pool.query(`SELECT id, kind, name FROM taxonomy ORDER BY kind ASC, name ASC`),
     ]);
@@ -377,10 +377,10 @@ router.post('/bulk-save', requireAdmin, requireAnyPermission('can_upload', 'can_
       });
     }
     cleanItems.push({
-      book: String(m.book || 'General Book').trim() || 'General Book',
-      unit: String(m.unit || 'General Unit').trim() || 'General Unit',
-      chapter: String(m.chapter || 'General').trim() || 'General',
-      unit_topic: String(m.unit_topic || 'General').trim() || 'General',
+      book: String(m.book ?? '').trim(),
+      unit: String(m.unit ?? '').trim(),
+      chapter: String(m.chapter ?? '').trim(),
+      unit_topic: String(m.unit_topic ?? '').trim(),
       question_text: String(m.question_text).trim(),
       option_a: String(m.option_a).trim(),
       option_b: String(m.option_b).trim(),
@@ -587,10 +587,10 @@ router.put('/:id', requireAdmin, requireAnyPermission('can_upload', 'can_manage_
        WHERE id = $14
        RETURNING id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, status, created_at`,
       [
-        String(book || 'General Book').trim() || 'General Book',
-        String(unit || 'General Unit').trim() || 'General Unit',
-        String(chapter || 'General').trim() || 'General',
-        String(unit_topic || 'General').trim() || 'General',
+        String(book ?? '').trim(),
+        String(unit ?? '').trim(),
+        String(chapter ?? '').trim(),
+        String(unit_topic ?? '').trim(),
         String(question_text).trim(),
         String(option_a).trim(),
         String(option_b).trim(),

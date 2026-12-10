@@ -17,7 +17,11 @@ export default function McqCard({
   onSelect,
   disabled = false,
 }) {
-  const metaParts = [mcq.chapter, mcq.unit_topic && mcq.unit_topic !== 'General' ? mcq.unit_topic : null].filter(Boolean);
+  const metaParts = [
+    mcq.unit && mcq.unit !== 'General Unit' ? mcq.unit : null,
+    mcq.chapter,
+    mcq.unit_topic && mcq.unit_topic !== 'General' ? mcq.unit_topic : null,
+  ].filter(Boolean);
 
   return (
     <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-sm p-4 sm:p-6 md:p-7 transition">

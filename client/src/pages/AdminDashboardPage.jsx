@@ -302,15 +302,15 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
  * ========================================================================== */
 function CategorySelect({ label, value, onChange, options, fallback }) {
   const names = [...new Set([fallback, ...options.map((o) => o.name)].filter(Boolean))];
-  const isCustom = value && !names.includes(value);
-  const [typingNew, setTypingNew] = useState(isCustom);
+  const isKnownOrEmpty = value === '' || value === undefined || names.includes(value);
+  const [typingNew, setTypingNew] = useState(!isKnownOrEmpty);
 
   return (
     <div>
-      {label && <label className="block text-xs font-bold uppercase text-slate-500 mb-1">{label}</label>}
+      {label && <label className="block text-xs font-bold uppercase text-slate-500 mb-1">{label} (Optional)</label>}
       {!typingNew ? (
         <select
-          value={names.includes(value) ? value : '__NEW__'}
+          value={value === '' || value === undefined ? '' : names.includes(value) ? value : '__NEW__'}
           onChange={(e) => {
             if (e.target.value === '__NEW__') {
               setTypingNew(true);
@@ -321,6 +321,7 @@ function CategorySelect({ label, value, onChange, options, fallback }) {
           }}
           className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
         >
+          <option value="">None / Skip {label || ''}</option>
           {names.map((n) => (
             <option key={n} value={n}>
               {n}
@@ -341,7 +342,7 @@ function CategorySelect({ label, value, onChange, options, fallback }) {
             type="button"
             onClick={() => {
               setTypingNew(false);
-              onChange(names[0] || fallback);
+              onChange('');
             }}
             className="shrink-0 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300"
           >
@@ -461,7 +462,7 @@ function ManualCreatorSection({ meta, canManageBank, onSaved }) {
         text:
           targetStatus === 'draft'
             ? `Saved ${res.inserted} MCQ(s) to Drafts!`
-            : `Published ${res.inserted} MCQ(s) into "${chapter}"!`,
+            : `Published ${res.inserted} MCQ(s) into "${chapter || unit || book || 'Question Bank'}"!`,
       });
       setCards([emptyMcqCard()]);
       onSaved?.();
@@ -550,7 +551,7 @@ function ManualCreatorSection({ meta, canManageBank, onSaved }) {
             </span>
           </div>
           <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
-            {book} · {unit} · {chapter} ({topic})
+            {[book, unit, chapter, topic].filter(Boolean).join(' · ') || 'Uncategorized'}
           </div>
           <div className="text-[11px] text-slate-500">Tags: {tags.join(', ')}</div>
         </div>
@@ -1385,7 +1386,7 @@ function DraftsSection({ meta, canManageBank, onChanged }) {
                     DRAFT
                   </span>
                   <span>
-                    #{m.id} · {m.book} · {m.unit} · {m.chapter} · Ans: {m.correct_option}
+                    {[`#${m.id}`, m.book, m.unit, m.chapter, `Ans: ${m.correct_option}`].filter(Boolean).join(' · ')}
                   </span>
                 </div>
                 <p className="text-sm font-medium text-slate-900 dark:text-white mt-1">
@@ -1742,7 +1743,7 @@ function QuestionBankSection({ meta, onChanged }) {
             >
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                  #{m.id} · {m.book} · {m.unit} · {m.chapter} · Ans: {m.correct_option}
+                  {[`#${m.id}`, m.book, m.unit, m.chapter, `Ans: ${m.correct_option}`].filter(Boolean).join(' · ')}
                 </div>
                 <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
                   {m.question_text}
@@ -2502,7 +2503,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
             ))}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 items-end">
             <div>
               <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Questions Count</label>
               <input
@@ -2511,18 +2512,19 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                 max={500}
                 value={count}
                 onChange={(e) => setCount(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
+                className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Time Limit (Minutes, 0 = Untimed)</label>
+              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Time Limit (Min)</label>
               <input
                 type="number"
                 min={0}
                 max={300}
                 value={timeLimitMin}
                 onChange={(e) => setTimeLimitMin(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
+                placeholder="0 = Untimed"
+                className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
               />
             </div>
           </div>
