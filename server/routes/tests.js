@@ -131,6 +131,18 @@ router.post('/published/:id/start', async (req, res, next) => {
     }
     const pt = ptRes.rows[0];
 
+    const existingAttempt = await pool.query(
+      `SELECT id FROM test_sessions
+       WHERE learner_id = $1 AND published_test_id = $2 AND completed_at IS NOT NULL
+       LIMIT 1`,
+      [learnerId, testId]
+    );
+    if (existingAttempt.rows.length > 0) {
+      return res.status(409).json({
+        error: 'You have already submitted this assigned test. Use Practice Mode to review these topics.',
+      });
+    }
+
     const mcqRes = await pool.query(
       `SELECT id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, tags
        FROM mcqs WHERE id = ANY($1::int[])`,
@@ -200,8 +212,9 @@ router.get('/admin/published', requireAdmin, requireAnyPermission('can_create_te
   }
 });
 
-// POST /api/tests/admin/published — Create a published test for all learners
+// POST /api/tests/admin/published — Create a published test (filter-random OR picked/created MCQs)
 router.post('/admin/published', requireAdmin, requirePermission('can_create_tests'), async (req, res, next) => {
+  const client = await pool.connect();
   try {
     const {
       title,
@@ -213,6 +226,8 @@ router.post('/admin/published', requireAdmin, requirePermission('can_create_test
       chapter = 'ALL',
       unit_topic = 'ALL',
       tags = [],
+      selected_mcq_ids = [],
+      new_mcqs = [],
     } = req.body || {};
 
     const cleanTitle = String(title || '').trim();
@@ -220,23 +235,74 @@ router.post('/admin/published', requireAdmin, requirePermission('can_create_test
       return res.status(400).json({ error: 'Please enter a title for this test.' });
     }
 
-    const { whereClause, params, tagList } = buildFilterWhere({ book, unit, chapter, unit_topic, tags });
-    const idRes = await pool.query(`SELECT id FROM mcqs WHERE ${whereClause}`, params);
-    const allIds = idRes.rows.map((r) => r.id);
+    const explicitIds = Array.isArray(selected_mcq_ids)
+      ? selected_mcq_ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    const customMcqs = Array.isArray(new_mcqs) ? new_mcqs : [];
 
-    if (allIds.length === 0) {
-      return res.status(404).json({ error: 'No MCQs match those filters.' });
+    await client.query('BEGIN');
+
+    const createdIds = [];
+    for (let i = 0; i < customMcqs.length; i++) {
+      const m = customMcqs[i];
+      const ans = String(m.correct_option || '').trim().toUpperCase();
+      if (!m.question_text || !m.option_a || !m.option_b || !m.option_c || !m.option_d || !['A', 'B', 'C', 'D'].includes(ans)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Custom MCQ #${i + 1} is incomplete. Every MCQ needs a question, options A–D, and a correct answer.`,
+        });
+      }
+      const mBook = String(m.book || (book !== 'ALL' ? book : 'General Book')).trim() || 'General Book';
+      const mUnit = String(m.unit ?? (unit !== 'ALL' ? unit : '')).trim();
+      const mChap = String(m.chapter ?? (chapter !== 'ALL' ? chapter : '')).trim();
+      const mTopic = String(m.unit_topic ?? (unit_topic !== 'ALL' ? unit_topic : '')).trim();
+      const mTags = Array.isArray(m.tags) && m.tags.length > 0 ? m.tags : (Array.isArray(tags) && tags.length > 0 ? tags : ['General']);
+
+      const ins = await client.query(
+        `INSERT INTO mcqs
+          (book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, status, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'published', $13)
+         RETURNING id`,
+        [
+          mBook,
+          mUnit,
+          mChap,
+          mTopic,
+          String(m.question_text).trim(),
+          String(m.option_a).trim(),
+          String(m.option_b).trim(),
+          String(m.option_c).trim(),
+          String(m.option_d).trim(),
+          ans,
+          String(m.explanation || '').trim(),
+          mTags,
+          req.admin.id,
+        ]
+      );
+      createdIds.push(ins.rows[0].id);
     }
 
-    const requestedCount =
-      String(count).toUpperCase() === 'ALL'
-        ? Math.min(allIds.length, 500)
-        : Math.min(Math.max(Number(count) || 20, 1), 500);
+    let pickedIds = [...new Set([...explicitIds, ...createdIds])];
+    const tagList = Array.isArray(tags) ? tags.map((t) => String(t).trim()).filter((t) => t && t !== 'ALL') : [];
 
-    const pickedIds = sampleIds(allIds, requestedCount);
+    if (pickedIds.length === 0) {
+      const { whereClause, params } = buildFilterWhere({ book, unit, chapter, unit_topic, tags });
+      const idRes = await client.query(`SELECT id FROM mcqs WHERE ${whereClause}`, params);
+      const allIds = idRes.rows.map((r) => r.id);
+      if (allIds.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'No MCQs match those filters. Select or create MCQs instead.' });
+      }
+      const requestedCount =
+        String(count).toUpperCase() === 'ALL'
+          ? Math.min(allIds.length, 500)
+          : Math.min(Math.max(Number(count) || 20, 1), 500);
+      pickedIds = sampleIds(allIds, requestedCount);
+    }
+
     const cleanTimeLimit = Math.max(0, Math.min(Number(time_limit_min) || 0, 300));
 
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
       `INSERT INTO published_tests
         (title, description, book, unit, chapter, unit_topic, tags, mcq_ids, time_limit_min, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -257,9 +323,13 @@ router.post('/admin/published', requireAdmin, requirePermission('can_create_test
       ]
     );
 
+    await client.query('COMMIT');
     res.status(201).json({ test: rows[0] });
   } catch (err) {
+    await client.query('ROLLBACK');
     next(err);
+  } finally {
+    client.release();
   }
 });
 

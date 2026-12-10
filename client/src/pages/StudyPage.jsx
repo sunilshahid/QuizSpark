@@ -621,15 +621,39 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={starting}
-                  onClick={() => handleStartPublishedTest(pt)}
-                  className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 text-sm transition"
-                >
-                  <Play className="w-4 h-4 shrink-0" />
-                  {pt.my_attempt ? 'Retake Test' : 'Start Test'}
-                </button>
+                {pt.my_attempt ? (
+                  <div className="shrink-0 flex flex-col sm:items-end gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="w-4 h-4" /> Submitted
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('practice');
+                        setBook(pt.book || 'ALL');
+                        setUnit(pt.unit || 'ALL');
+                        setChapter(pt.chapter || 'ALL');
+                        setTopic(pt.unit_topic || 'ALL');
+                        setSelectedTags(Array.isArray(pt.tags) ? pt.tags : []);
+                        setStage('count');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-semibold px-3.5 py-2 text-xs hover:bg-indigo-100 transition"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      Practice Similar Topics
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={starting}
+                    onClick={() => handleStartPublishedTest(pt)}
+                    className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 text-sm transition"
+                  >
+                    <Play className="w-4 h-4 shrink-0" />
+                    Start Test
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -1291,7 +1315,9 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             className="inline-flex items-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold px-4 py-2.5 text-sm shadow-sm transition"
           >
             <RotateCcw className="w-4 h-4 shrink-0" />
-            Retry {results.wrong_count} Missed Questions
+            {activePublishedTitle
+              ? `Practice ${results.wrong_count} Missed Questions (Unscored)`
+              : `Retry ${results.wrong_count} Missed Questions`}
           </button>
         )}
         <button

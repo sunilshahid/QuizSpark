@@ -377,7 +377,7 @@ router.post('/bulk-save', requireAdmin, requireAnyPermission('can_upload', 'can_
       });
     }
     cleanItems.push({
-      book: String(m.book ?? '').trim(),
+      book: String(m.book || 'General Book').trim() || 'General Book',
       unit: String(m.unit ?? '').trim(),
       chapter: String(m.chapter ?? '').trim(),
       unit_topic: String(m.unit_topic ?? '').trim(),
@@ -587,7 +587,7 @@ router.put('/:id', requireAdmin, requireAnyPermission('can_upload', 'can_manage_
        WHERE id = $14
        RETURNING id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, status, created_at`,
       [
-        String(book ?? '').trim(),
+        String(book || 'General Book').trim() || 'General Book',
         String(unit ?? '').trim(),
         String(chapter ?? '').trim(),
         String(unit_topic ?? '').trim(),

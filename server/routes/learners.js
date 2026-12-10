@@ -121,35 +121,50 @@ router.get('/progress', async (req, res, next) => {
 
     const [summaryRes, chapterRes, topicRes, testsRes, attemptsRes] = await Promise.all([
       pool.query(
-        `SELECT
+        `WITH latest_answers AS (
+           SELECT DISTINCT ON (mcq_id) mcq_id, is_correct
+           FROM learner_answers
+           WHERE learner_id = $1
+           ORDER BY mcq_id, answered_at DESC, id DESC
+         )
+         SELECT
            COUNT(*)::int AS total_attempted,
            COALESCE(SUM(CASE WHEN is_correct THEN 1 ELSE 0 END), 0)::int AS total_right
-         FROM learner_answers
-         WHERE learner_id = $1`,
+         FROM latest_answers`,
         [learner.id]
       ),
       pool.query(
-        `SELECT
-           m.chapter,
+        `WITH latest_answers AS (
+           SELECT DISTINCT ON (mcq_id) mcq_id, is_correct
+           FROM learner_answers
+           WHERE learner_id = $1
+           ORDER BY mcq_id, answered_at DESC, id DESC
+         )
+         SELECT
+           COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book) AS chapter,
            COUNT(*)::int AS attempted,
            COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
-         FROM learner_answers la
+         FROM latest_answers la
          JOIN mcqs m ON m.id = la.mcq_id
-         WHERE la.learner_id = $1
-         GROUP BY m.chapter
-         ORDER BY attempted DESC, m.chapter ASC`,
+         GROUP BY COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book)
+         ORDER BY attempted DESC, chapter ASC`,
         [learner.id]
       ),
       pool.query(
-        `SELECT
-           m.chapter,
-           m.unit_topic,
+        `WITH latest_answers AS (
+           SELECT DISTINCT ON (mcq_id) mcq_id, is_correct
+           FROM learner_answers
+           WHERE learner_id = $1
+           ORDER BY mcq_id, answered_at DESC, id DESC
+         )
+         SELECT
+           COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book) AS chapter,
+           COALESCE(NULLIF(m.unit_topic, ''), 'General') AS unit_topic,
            COUNT(*)::int AS attempted,
            COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
-         FROM learner_answers la
+         FROM latest_answers la
          JOIN mcqs m ON m.id = la.mcq_id
-         WHERE la.learner_id = $1
-         GROUP BY m.chapter, m.unit_topic
+         GROUP BY COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book), COALESCE(NULLIF(m.unit_topic, ''), 'General')
          ORDER BY (COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::float / COUNT(*)) ASC, COUNT(*) DESC`,
         [learner.id]
       ),

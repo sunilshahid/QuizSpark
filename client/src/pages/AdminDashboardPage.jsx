@@ -300,17 +300,29 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
 /* ============================================================================
  * REUSABLE DROPDOWN + CUSTOM NEW INPUT (Works cleanly on mobile & desktop!)
  * ========================================================================== */
-function CategorySelect({ label, value, onChange, options, fallback }) {
+function CategorySelect({ label, value, onChange, options, fallback, optional = false }) {
   const names = [...new Set([fallback, ...options.map((o) => o.name)].filter(Boolean))];
-  const isKnownOrEmpty = value === '' || value === undefined || names.includes(value);
-  const [typingNew, setTypingNew] = useState(!isKnownOrEmpty);
+  const isKnown = optional
+    ? value === '' || value === undefined || names.includes(value)
+    : names.includes(value);
+  const [typingNew, setTypingNew] = useState(!isKnown);
 
   return (
     <div>
-      {label && <label className="block text-xs font-bold uppercase text-slate-500 mb-1">{label} (Optional)</label>}
+      {label && (
+        <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
+          {label}{optional ? ' (Optional)' : ''}
+        </label>
+      )}
       {!typingNew ? (
         <select
-          value={value === '' || value === undefined ? '' : names.includes(value) ? value : '__NEW__'}
+          value={
+            optional && (value === '' || value === undefined)
+              ? ''
+              : names.includes(value)
+              ? value
+              : '__NEW__'
+          }
           onChange={(e) => {
             if (e.target.value === '__NEW__') {
               setTypingNew(true);
@@ -321,7 +333,7 @@ function CategorySelect({ label, value, onChange, options, fallback }) {
           }}
           className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
         >
-          <option value="">None / Skip {label || ''}</option>
+          {optional && <option value="">None / Skip {label || ''}</option>}
           {names.map((n) => (
             <option key={n} value={n}>
               {n}
@@ -342,7 +354,7 @@ function CategorySelect({ label, value, onChange, options, fallback }) {
             type="button"
             onClick={() => {
               setTypingNew(false);
-              onChange('');
+              onChange(optional ? '' : names[0] || fallback);
             }}
             className="shrink-0 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300"
           >
@@ -490,9 +502,9 @@ function ManualCreatorSection({ meta, canManageBank, onSaved }) {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <CategorySelect label="Book" value={book} onChange={setBook} options={meta.books} fallback="General Book" />
-          <CategorySelect label="Unit" value={unit} onChange={setUnit} options={meta.units} fallback="General Unit" />
-          <CategorySelect label="Chapter" value={chapter} onChange={setChapter} options={meta.chapters} fallback="Chapter 1: General" />
-          <CategorySelect label="Topic" value={topic} onChange={setTopic} options={meta.topics} fallback="General" />
+          <CategorySelect label="Unit" value={unit} onChange={setUnit} options={meta.units} fallback="General Unit" optional />
+          <CategorySelect label="Chapter" value={chapter} onChange={setChapter} options={meta.chapters} fallback="Chapter 1: General" optional />
+          <CategorySelect label="Topic" value={topic} onChange={setTopic} options={meta.topics} fallback="General" optional />
         </div>
 
         <div>
@@ -835,9 +847,9 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <CategorySelect label="Book" value={defaultBook} onChange={setDefaultBook} options={meta.books} fallback="General Book" />
-          <CategorySelect label="Unit" value={defaultUnit} onChange={setDefaultUnit} options={meta.units} fallback="General Unit" />
-          <CategorySelect label="Chapter" value={defaultChapter} onChange={setDefaultChapter} options={meta.chapters} fallback="Chapter 1: General" />
-          <CategorySelect label="Topic" value={defaultTopic} onChange={setDefaultTopic} options={meta.topics} fallback="General" />
+          <CategorySelect label="Unit" value={defaultUnit} onChange={setDefaultUnit} options={meta.units} fallback="General Unit" optional />
+          <CategorySelect label="Chapter" value={defaultChapter} onChange={setDefaultChapter} options={meta.chapters} fallback="Chapter 1: General" optional />
+          <CategorySelect label="Topic" value={defaultTopic} onChange={setDefaultTopic} options={meta.topics} fallback="General" optional />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1392,8 +1404,32 @@ function DraftsSection({ meta, canManageBank, onChanged }) {
                 <p className="text-sm font-medium text-slate-900 dark:text-white mt-1">
                   {m.question_text}
                 </p>
-                <div className="text-xs text-slate-500 mt-1">
-                  Topic: {m.unit_topic} · Tags: {(m.tags || []).join(', ')}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
+                  {['A', 'B', 'C', 'D'].map((letter) => {
+                    const isAns = m.correct_option === letter;
+                    return (
+                      <div
+                        key={letter}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs border ${
+                          isAns
+                            ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 font-semibold'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="font-bold mr-1">{letter}.</span>
+                        {m[`option_${letter.toLowerCase()}`]}
+                        {isAns ? ' ✓' : ''}
+                      </div>
+                    );
+                  })}
+                </div>
+                {m.explanation && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 italic">
+                    Explanation: {m.explanation}
+                  </p>
+                )}
+                <div className="text-xs text-slate-500 mt-1.5">
+                  {m.unit_topic ? `Topic: ${m.unit_topic} · ` : ''}Tags: {(m.tags || []).join(', ')}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1748,8 +1784,32 @@ function QuestionBankSection({ meta, onChanged }) {
                 <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
                   {m.question_text}
                 </p>
-                <div className="text-xs text-slate-500 mt-1">
-                  Topic: {m.unit_topic} · Tags: {(m.tags || []).join(', ')}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mt-2">
+                  {['A', 'B', 'C', 'D'].map((letter) => {
+                    const isAns = m.correct_option === letter;
+                    return (
+                      <div
+                        key={letter}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs border ${
+                          isAns
+                            ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 font-semibold'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="font-bold mr-1">{letter}.</span>
+                        {m[`option_${letter.toLowerCase()}`]}
+                        {isAns ? ' ✓' : ''}
+                      </div>
+                    );
+                  })}
+                </div>
+                {m.explanation && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 italic">
+                    Explanation: {m.explanation}
+                  </p>
+                )}
+                <div className="text-xs text-slate-500 mt-1.5">
+                  {m.unit_topic ? `Topic: ${m.unit_topic} · ` : ''}Tags: {(m.tags || []).join(', ')}
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -2370,6 +2430,12 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
   const [tags, setTags] = useState([]);
   const [count, setCount] = useState('20');
   const [timeLimitMin, setTimeLimitMin] = useState('30');
+  const [selectionMode, setSelectionMode] = useState('filter'); // 'filter' | 'custom'
+  const [bankSearch, setBankSearch] = useState('');
+  const [bankItems, setBankItems] = useState([]);
+  const [loadingBank, setLoadingBank] = useState(false);
+  const [selectedMcqIds, setSelectedMcqIds] = useState([]);
+  const [customMcqs, setCustomMcqs] = useState([]);
   const [creating, setCreating] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -2391,6 +2457,46 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
     load();
   }, []);
 
+  async function loadBankPicker(q = bankSearch) {
+    setLoadingBank(true);
+    try {
+      const res = await api.manageMcqs({
+        status: 'published',
+        search: q,
+        book,
+        unit,
+        chapter,
+        unit_topic: topic,
+        page: 1,
+        page_size: 40,
+      });
+      setBankItems(res.mcqs || []);
+    } finally {
+      setLoadingBank(false);
+    }
+  }
+
+  useEffect(() => {
+    if (selectionMode === 'custom') {
+      loadBankPicker(bankSearch);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionMode, book, unit, chapter, topic]);
+
+  function toggleSelectedMcq(id) {
+    setSelectedMcqIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function addCustomTestMcq() {
+    setCustomMcqs((prev) => [...prev, emptyMcqCard()]);
+  }
+
+  function updateCustomTestMcq(idx, field, val) {
+    setCustomMcqs((prev) => prev.map((c, i) => (i === idx ? { ...c, [field]: val } : c)));
+  }
+
   function toggleTag(t) {
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   }
@@ -2400,6 +2506,9 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
     setMsg('');
     setCreating(true);
     try {
+      if (selectionMode === 'custom' && selectedMcqIds.length === 0 && customMcqs.length === 0) {
+        throw new Error('Select at least one MCQ from the bank or create a new MCQ for this test.');
+      }
       await api.createPublishedTest({
         title,
         description,
@@ -2410,9 +2519,13 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
         tags,
         count: count === 'ALL' ? 'ALL' : Number(count) || 20,
         time_limit_min: Number(timeLimitMin) || 0,
+        selected_mcq_ids: selectionMode === 'custom' ? selectedMcqIds : [],
+        new_mcqs: selectionMode === 'custom' ? customMcqs : [],
       });
       setTitle('');
       setDescription('');
+      setSelectedMcqIds([]);
+      setCustomMcqs([]);
       setMsg('Test published! Students now see a notification banner on their Home screen.');
       load();
     } catch (err) {
@@ -2503,18 +2616,197 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
             ))}
           </div>
 
-          <div className="grid grid-cols-2 gap-3 items-end">
-            <div>
-              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Questions Count</label>
-              <input
-                type="number"
-                min={1}
-                max={500}
-                value={count}
-                onChange={(e) => setCount(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
-              />
+          {/* Question Selection Mode: Random by Filter vs Pick & Create MCQs */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectionMode('filter')}
+              className={`rounded-xl px-3 py-2 text-xs font-bold border transition ${
+                selectionMode === 'filter'
+                  ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Random by Filter
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectionMode('custom')}
+              className={`rounded-xl px-3 py-2 text-xs font-bold border transition ${
+                selectionMode === 'custom'
+                  ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Pick &amp; Create MCQs ({selectedMcqIds.length + customMcqs.length})
+            </button>
+          </div>
+
+          {selectionMode === 'custom' && (
+            <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-slate-50/70 dark:bg-slate-800/30 p-3.5 space-y-4">
+              {/* Pick from Question Bank */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase text-slate-600 dark:text-slate-300">
+                    1. Pick from Question Bank ({selectedMcqIds.length} selected)
+                  </span>
+                </div>
+                <div className="flex items-stretch gap-2">
+                  <input
+                    value={bankSearch}
+                    onChange={(e) => setBankSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        loadBankPicker(bankSearch);
+                      }
+                    }}
+                    placeholder="Search bank MCQs..."
+                    className="flex-1 min-w-0 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => loadBankPicker(bankSearch)}
+                    className="h-9 shrink-0 rounded-xl bg-indigo-600 text-white px-3 text-xs font-semibold"
+                  >
+                    Find
+                  </button>
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                  {loadingBank ? (
+                    <p className="text-xs text-slate-500 py-3 text-center">Loading bank MCQs...</p>
+                  ) : bankItems.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-3 text-center">No matching MCQs found.</p>
+                  ) : (
+                    bankItems.map((m) => {
+                      const checked = selectedMcqIds.includes(m.id);
+                      return (
+                        <label
+                          key={m.id}
+                          className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer text-xs transition ${
+                            checked
+                              ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelectedMcq(m.id)}
+                            className="mt-0.5 rounded border-slate-300 text-indigo-600"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-800 dark:text-slate-100 line-clamp-2">
+                              #{m.id} · {m.question_text}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {[m.book, m.unit, m.chapter].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Create New MCQs directly for this Test */}
+              <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase text-slate-600 dark:text-slate-300">
+                    2. Create New MCQs for This Test ({customMcqs.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={addCustomTestMcq}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add New MCQ
+                  </button>
+                </div>
+
+                {customMcqs.map((cm, idx) => (
+                  <div
+                    key={cm.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                        New MCQ #{idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomMcqs((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-xs text-rose-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <textarea
+                      required
+                      rows={2}
+                      value={cm.question_text}
+                      onChange={(e) => updateCustomTestMcq(idx, 'question_text', e.target.value)}
+                      placeholder="Question text..."
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {['a', 'b', 'c', 'd'].map((l) => (
+                        <input
+                          key={l}
+                          required
+                          value={cm[`option_${l}`]}
+                          onChange={(e) => updateCustomTestMcq(idx, `option_${l}`, e.target.value)}
+                          placeholder={`Option ${l.toUpperCase()}`}
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                        />
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select
+                        value={cm.correct_option}
+                        onChange={(e) => updateCustomTestMcq(idx, 'correct_option', e.target.value)}
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold"
+                      >
+                        <option value="A">Correct: A</option>
+                        <option value="B">Correct: B</option>
+                        <option value="C">Correct: C</option>
+                        <option value="D">Correct: D</option>
+                      </select>
+                      <input
+                        value={cm.explanation}
+                        onChange={(e) => updateCustomTestMcq(idx, 'explanation', e.target.value)}
+                        placeholder="Explanation (optional)"
+                        className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 items-end">
+            {selectionMode === 'filter' ? (
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Questions Count</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={count}
+                  onChange={(e) => setCount(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Total Selected</label>
+                <div className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/60 px-3.5 flex items-center text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                  {selectedMcqIds.length + customMcqs.length} MCQs
+                </div>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Time Limit (Min)</label>
               <input
