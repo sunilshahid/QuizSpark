@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="qsGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5" />
+      <stop offset="55%" stop-color="#7C3AED" />
+      <stop offset="100%" stop-color="#0EA5E9" />
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="20" y1="14" x2="46" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E0E7FF" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#qsGrad)" />
+  <!-- Four-point spark emblem -->
+  <path
+    d="M32 11C33.4 22.2 38.8 27.6 50 29C38.8 30.4 33.4 35.8 32 47C30.6 35.8 25.2 30.4 14 29C25.2 27.6 30.6 22.2 32 11Z"
+    fill="url(#sparkGrad)"
+  />
+  <!-- Small accent checkmark dot -->
+  <circle cx="47" cy="46" r="5" fill="#34D399" />
+</svg>

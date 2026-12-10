@@ -1,0 +1,13 @@
+{
+  "name": "mcq-master-platform",
+  "version": "1.0.0",
+  "description": "Self-hostable 50,000+ MCQ Practice, Testing & Question Bank Platform (PostgreSQL + Express + React)",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "NODE_ENV=production node server/index.js",
+    "test": "node server/tests/regexParser.test.js"
+  }
+}

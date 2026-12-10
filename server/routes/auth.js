@@ -1,0 +1,143 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const { pool } = require('../db');
+const { signAdminToken, requireAdmin, requirePermission } = require('../middleware/auth');
+
+const router = express.Router();
+
+// POST /api/auth/login
+router.post('/login', async (req, res, next) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT id, name, email, password_hash, can_upload, can_view_data, can_create_admin, is_super_admin
+       FROM admins WHERE LOWER(email) = LOWER($1)`,
+      [String(email).trim()]
+    );
+
+    if (rows.length === 0) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const admin = rows[0];
+    const valid = await bcrypt.compare(String(password), admin.password_hash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    const token = signAdminToken(admin);
+    const { password_hash, ...safeAdmin } = admin;
+    res.json({ token, admin: safeAdmin });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/auth/me
+router.get('/me', requireAdmin, (req, res) => {
+  res.json({ admin: req.admin });
+});
+
+// GET /api/auth/admins (requires can_create_admin)
+router.get('/admins', requireAdmin, requirePermission('can_create_admin'), async (_req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin, created_at
+       FROM admins ORDER BY is_super_admin DESC, created_at DESC`
+    );
+    res.json({ admins: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/auth/admins (requires can_create_admin)
+router.post('/admins', requireAdmin, requirePermission('can_create_admin'), async (req, res, next) => {
+  try {
+    const { name, email, password, can_upload, can_view_data, can_create_admin } = req.body || {};
+    if (!name || !email || !password || String(password).length < 6) {
+      return res.status(400).json({ error: 'Name, email, and a password of at least 6 characters are required.' });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const existing = await pool.query('SELECT id FROM admins WHERE LOWER(email) = $1', [normalizedEmail]);
+    if (existing.rows.length > 0) {
+      return res.status(409).json({ error: 'An admin with that email already exists.' });
+    }
+
+    const hash = await bcrypt.hash(String(password), 10);
+    const { rows } = await pool.query(
+      `INSERT INTO admins (name, email, password_hash, can_upload, can_view_data, can_create_admin, is_super_admin, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7)
+       RETURNING id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin, created_at`,
+      [
+        String(name).trim(),
+        normalizedEmail,
+        hash,
+        Boolean(can_upload),
+        Boolean(can_view_data),
+        Boolean(can_create_admin),
+        req.admin.id,
+      ]
+    );
+
+    res.status(201).json({ admin: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/auth/admins/:id (requires can_create_admin)
+router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'), async (req, res, next) => {
+  try {
+    const targetId = Number(req.params.id);
+    const { can_upload, can_view_data, can_create_admin } = req.body || {};
+
+    const target = await pool.query('SELECT id, is_super_admin FROM admins WHERE id = $1', [targetId]);
+    if (target.rows.length === 0) {
+      return res.status(404).json({ error: 'Admin not found.' });
+    }
+    if (target.rows[0].is_super_admin) {
+      return res.status(400).json({ error: 'Cannot modify permissions of the primary Super Admin.' });
+    }
+
+    const { rows } = await pool.query(
+      `UPDATE admins
+       SET can_upload = $1, can_view_data = $2, can_create_admin = $3
+       WHERE id = $4
+       RETURNING id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin, created_at`,
+      [Boolean(can_upload), Boolean(can_view_data), Boolean(can_create_admin), targetId]
+    );
+    res.json({ admin: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/auth/admins/:id (requires can_create_admin)
+router.delete('/admins/:id', requireAdmin, requirePermission('can_create_admin'), async (req, res, next) => {
+  try {
+    const targetId = Number(req.params.id);
+    if (targetId === req.admin.id) {
+      return res.status(400).json({ error: 'You cannot delete your own admin account.' });
+    }
+    const target = await pool.query('SELECT id, is_super_admin FROM admins WHERE id = $1', [targetId]);
+    if (target.rows.length === 0) {
+      return res.status(404).json({ error: 'Admin not found.' });
+    }
+    if (target.rows[0].is_super_admin) {
+      return res.status(400).json({ error: 'Cannot delete the primary Super Admin.' });
+    }
+
+    await pool.query('DELETE FROM admins WHERE id = $1', [targetId]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
