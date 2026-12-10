@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import { api, getLearnerToken } from './api';
 import Navbar from './components/Navbar';
 import OnboardingModal from './components/OnboardingModal';
@@ -16,6 +17,8 @@ export default function App() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showSwitchModal, setShowSwitchModal] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const initialVersionRef = useRef(null);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('mcq_theme') === 'dark');
 
   useEffect(() => {
@@ -28,6 +31,31 @@ export default function App() {
       setFocusMode(false);
     }
   }, [pathname]);
+
+  // Check server version periodically & on tab focus so students get notified when a new deployment lands
+  useEffect(() => {
+    async function checkVersion() {
+      try {
+        const res = await api.getHealth();
+        if (!res?.version) return;
+        if (!initialVersionRef.current) {
+          initialVersionRef.current = res.version;
+        } else if (initialVersionRef.current !== res.version) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+    checkVersion();
+    const interval = setInterval(checkVersion, 60000);
+    const onFocus = () => checkVersion();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
 
   useEffect(() => {
     async function loadLearner() {
@@ -53,6 +81,20 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {updateAvailable && !hideChrome && (
+        <div className="bg-indigo-600 text-white px-4 py-2 text-xs sm:text-sm font-semibold flex items-center justify-center gap-3">
+          <span>A new QuizSpark update is live!</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center gap-1 rounded-lg bg-white text-indigo-700 px-2.5 py-1 text-xs font-extrabold hover:bg-indigo-50 transition"
+          >
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            Refresh Now
+          </button>
+        </div>
+      )}
+
       <Navbar
         learner={learner}
         onOpenProfile={() => setShowProfileModal(true)}

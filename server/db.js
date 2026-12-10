@@ -280,6 +280,11 @@ async function initDb() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      -- Granular sub-admin permissions upgrade
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_manage_bank BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_create_tests BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_view_test_results BOOLEAN NOT NULL DEFAULT FALSE;
+
       CREATE TABLE IF NOT EXISTS learners (
         id SERIAL PRIMARY KEY,
         name VARCHAR(120) NOT NULL,
@@ -324,6 +329,22 @@ async function initDb() {
         UNIQUE (kind, name)
       );
 
+      CREATE TABLE IF NOT EXISTS published_tests (
+        id SERIAL PRIMARY KEY,
+        title VARCHAR(200) NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        book VARCHAR(200) NOT NULL DEFAULT 'ALL',
+        unit VARCHAR(200) NOT NULL DEFAULT 'ALL',
+        chapter VARCHAR(200) NOT NULL DEFAULT 'ALL',
+        unit_topic VARCHAR(200) NOT NULL DEFAULT 'ALL',
+        tags TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        mcq_ids INTEGER[] NOT NULL,
+        time_limit_min INTEGER NOT NULL DEFAULT 0,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_by INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS test_sessions (
         id SERIAL PRIMARY KEY,
         learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
@@ -336,6 +357,8 @@ async function initDb() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         completed_at TIMESTAMPTZ
       );
+
+      ALTER TABLE test_sessions ADD COLUMN IF NOT EXISTS published_test_id INTEGER REFERENCES published_tests(id) ON DELETE SET NULL;
 
       CREATE TABLE IF NOT EXISTS learner_answers (
         id SERIAL PRIMARY KEY,
@@ -356,6 +379,7 @@ async function initDb() {
       CREATE INDEX IF NOT EXISTS idx_learner_answers_learner ON learner_answers (learner_id, answered_at DESC);
       CREATE INDEX IF NOT EXISTS idx_learner_answers_mcq ON learner_answers (mcq_id);
       CREATE INDEX IF NOT EXISTS idx_test_sessions_learner ON test_sessions (learner_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_test_sessions_published ON test_sessions (published_test_id, learner_id);
     `);
 
     // Seed default Tags into taxonomy
@@ -374,8 +398,8 @@ async function initDb() {
       const defaultPassword = process.env.DEFAULT_ADMIN_PASSWORD || 'ChangeMe123!';
       const hash = await bcrypt.hash(defaultPassword, 10);
       const inserted = await client.query(
-        `INSERT INTO admins (name, email, password_hash, can_upload, can_view_data, can_create_admin, is_super_admin)
-         VALUES ($1, $2, $3, TRUE, TRUE, TRUE, TRUE)
+        `INSERT INTO admins (name, email, password_hash, can_upload, can_manage_bank, can_create_tests, can_view_test_results, can_view_data, can_create_admin, is_super_admin)
+         VALUES ($1, $2, $3, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE)
          RETURNING id`,
         ['Super Admin', defaultEmail, hash]
       );

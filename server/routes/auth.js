@@ -5,6 +5,9 @@ const { signAdminToken, requireAdmin, requirePermission } = require('../middlewa
 
 const router = express.Router();
 
+const ADMIN_SELECT_COLS = `id, name, email, can_upload, can_manage_bank, can_create_tests,
+  can_view_test_results, can_view_data, can_create_admin, is_super_admin, created_at`;
+
 // POST /api/auth/login
 router.post('/login', async (req, res, next) => {
   try {
@@ -14,7 +17,7 @@ router.post('/login', async (req, res, next) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, name, email, password_hash, can_upload, can_view_data, can_create_admin, is_super_admin
+      `SELECT ${ADMIN_SELECT_COLS}, password_hash
        FROM admins WHERE LOWER(email) = LOWER($1)`,
       [String(email).trim()]
     );
@@ -46,7 +49,7 @@ router.get('/me', requireAdmin, (req, res) => {
 router.get('/admins', requireAdmin, requirePermission('can_create_admin'), async (_req, res, next) => {
   try {
     const { rows } = await pool.query(
-      `SELECT id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin, created_at
+      `SELECT ${ADMIN_SELECT_COLS}
        FROM admins ORDER BY is_super_admin DESC, created_at DESC`
     );
     res.json({ admins: rows });
@@ -58,7 +61,17 @@ router.get('/admins', requireAdmin, requirePermission('can_create_admin'), async
 // POST /api/auth/admins (requires can_create_admin)
 router.post('/admins', requireAdmin, requirePermission('can_create_admin'), async (req, res, next) => {
   try {
-    const { name, email, password, can_upload, can_view_data, can_create_admin } = req.body || {};
+    const {
+      name,
+      email,
+      password,
+      can_upload,
+      can_manage_bank,
+      can_create_tests,
+      can_view_test_results,
+      can_view_data,
+      can_create_admin,
+    } = req.body || {};
     if (!name || !email || !password || String(password).length < 6) {
       return res.status(400).json({ error: 'Name, email, and a password of at least 6 characters are required.' });
     }
@@ -71,14 +84,18 @@ router.post('/admins', requireAdmin, requirePermission('can_create_admin'), asyn
 
     const hash = await bcrypt.hash(String(password), 10);
     const { rows } = await pool.query(
-      `INSERT INTO admins (name, email, password_hash, can_upload, can_view_data, can_create_admin, is_super_admin, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, FALSE, $7)
-       RETURNING id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin, created_at`,
+      `INSERT INTO admins
+        (name, email, password_hash, can_upload, can_manage_bank, can_create_tests, can_view_test_results, can_view_data, can_create_admin, is_super_admin, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10)
+       RETURNING ${ADMIN_SELECT_COLS}`,
       [
         String(name).trim(),
         normalizedEmail,
         hash,
         Boolean(can_upload),
+        Boolean(can_manage_bank),
+        Boolean(can_create_tests),
+        Boolean(can_view_test_results),
         Boolean(can_view_data),
         Boolean(can_create_admin),
         req.admin.id,
@@ -95,7 +112,14 @@ router.post('/admins', requireAdmin, requirePermission('can_create_admin'), asyn
 router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'), async (req, res, next) => {
   try {
     const targetId = Number(req.params.id);
-    const { can_upload, can_view_data, can_create_admin } = req.body || {};
+    const {
+      can_upload,
+      can_manage_bank,
+      can_create_tests,
+      can_view_test_results,
+      can_view_data,
+      can_create_admin,
+    } = req.body || {};
 
     const target = await pool.query('SELECT id, is_super_admin FROM admins WHERE id = $1', [targetId]);
     if (target.rows.length === 0) {
@@ -107,10 +131,19 @@ router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'),
 
     const { rows } = await pool.query(
       `UPDATE admins
-       SET can_upload = $1, can_view_data = $2, can_create_admin = $3
-       WHERE id = $4
-       RETURNING id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin, created_at`,
-      [Boolean(can_upload), Boolean(can_view_data), Boolean(can_create_admin), targetId]
+       SET can_upload = $1, can_manage_bank = $2, can_create_tests = $3,
+           can_view_test_results = $4, can_view_data = $5, can_create_admin = $6
+       WHERE id = $7
+       RETURNING ${ADMIN_SELECT_COLS}`,
+      [
+        Boolean(can_upload),
+        Boolean(can_manage_bank),
+        Boolean(can_create_tests),
+        Boolean(can_view_test_results),
+        Boolean(can_view_data),
+        Boolean(can_create_admin),
+        targetId,
+      ]
     );
     res.json({ admin: rows[0] });
   } catch (err) {

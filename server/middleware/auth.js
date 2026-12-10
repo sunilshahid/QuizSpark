@@ -21,7 +21,8 @@ async function requireAdmin(req, res, next) {
 
     const decoded = jwt.verify(token, JWT_SECRET);
     const { rows } = await pool.query(
-      `SELECT id, name, email, can_upload, can_view_data, can_create_admin, is_super_admin
+      `SELECT id, name, email, can_upload, can_manage_bank, can_create_tests,
+              can_view_test_results, can_view_data, can_create_admin, is_super_admin
        FROM admins WHERE id = $1`,
       [decoded.adminId]
     );
@@ -51,4 +52,18 @@ function requirePermission(permissionField) {
   };
 }
 
-module.exports = { signAdminToken, requireAdmin, requirePermission };
+function requireAnyPermission(...permissionFields) {
+  return (req, res, next) => {
+    if (!req.admin) {
+      return res.status(401).json({ error: 'Admin authentication required.' });
+    }
+    if (req.admin.is_super_admin || permissionFields.some((f) => req.admin[f])) {
+      return next();
+    }
+    return res.status(403).json({
+      error: `Access denied: requires one of [${permissionFields.join(', ')}].`,
+    });
+  };
+}
+
+module.exports = { signAdminToken, requireAdmin, requirePermission, requireAnyPermission };

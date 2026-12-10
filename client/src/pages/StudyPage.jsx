@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
   ArrowLeft,
   ArrowRight,
+  Bell,
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
@@ -31,6 +33,7 @@ function formatDuration(totalSec) {
 }
 
 export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange }) {
+  const location = useLocation();
   const [meta, setMeta] = useState({
     total_mcqs: 0,
     books: [],
@@ -40,9 +43,13 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     tags: ['Past Paper', 'General', 'Book Question'],
   });
 
-  // Flow stages: 'mode' -> 'filters' -> 'count' -> 'session' -> 'results'
+  // Flow stages: 'mode' -> 'assigned' | ('filters' -> 'count') -> 'session' -> 'results'
   const [stage, setStage] = useState('mode');
   const [mode, setMode] = useState('practice'); // 'practice' | 'test'
+
+  // Published / Assigned tests from Admin
+  const [publishedData, setPublishedData] = useState({ tests: [], pending_count: 0 });
+  const [activePublishedTitle, setActivePublishedTitle] = useState('');
 
   // Filter selections
   const [book, setBook] = useState('ALL');
@@ -53,10 +60,12 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
   const [matchingCount, setMatchingCount] = useState(0);
   const [loadingCount, setLoadingCount] = useState(false);
 
-  // Count & optional timer
+  // Count & Timer (available for BOTH Practice & Self-Test!)
   const [countMode, setCountMode] = useState('20'); // '10'|'20'|'30'|'50'|'ALL'|'CUSTOM'
   const [customCount, setCustomCount] = useState('');
-  const [secPerQ, setSecPerQ] = useState(0); // 0 = untimed, 30, 60 (Test Mode only)
+  const [timerType, setTimerType] = useState('none'); // 'none' | 'per_q' | 'total'
+  const [secPerQ, setSecPerQ] = useState(60);
+  const [totalMin, setTotalMin] = useState('30');
   const [starting, setStarting] = useState(false);
   const [setupError, setSetupError] = useState('');
 
@@ -64,9 +73,9 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
   const [sessionId, setSessionId] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [answers, setAnswers] = useState({}); // { mcqId: 'A'|'B'|'C'|'D' }
-  const [practiceResults, setPracticeResults] = useState({}); // { mcqId: { is_correct, correct_option, explanation } }
-  const [flagged, setFlagged] = useState({}); // { mcqId: true }
+  const [answers, setAnswers] = useState({});
+  const [practiceResults, setPracticeResults] = useState({});
+  const [flagged, setFlagged] = useState({});
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -80,9 +89,8 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
 
   // Final Scorecard
   const [results, setResults] = useState(null);
-  const [reviewFilter, setReviewFilter] = useState('all'); // 'all' | 'wrong' | 'flagged'
+  const [reviewFilter, setReviewFilter] = useState('all');
 
-  // Toggle Focus Mode (hide global navbar & bottom bar) ONLY during active session and scorecard
   useEffect(() => {
     onFocusModeChange?.(stage === 'session' || stage === 'results');
   }, [stage, onFocusModeChange]);
@@ -104,6 +112,29 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
       })
       .catch(() => {});
   }, []);
+
+  // Load published tests for notifications
+  useEffect(() => {
+    if (stage === 'mode' || stage === 'assigned') {
+      api
+        .getPublishedTests()
+        .then((res) => setPublishedData(res))
+        .catch(() => {});
+    }
+  }, [stage, learner]);
+
+  // Support jumping straight from ProgressPage "Practice This Topic"
+  useEffect(() => {
+    if (location.state?.practiceChapter) {
+      setMode('practice');
+      setBook('ALL');
+      setUnit('ALL');
+      setChapter(location.state.practiceChapter);
+      setTopic(location.state.practiceTopic || 'ALL');
+      setSelectedTags([]);
+      setStage('count');
+    }
+  }, [location.state]);
 
   // Live bank count update
   useEffect(() => {
@@ -129,7 +160,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     };
   }, [book, unit, chapter, topic, selectedTags]);
 
-  // Session clock & optional Exam countdown timer
+  // Session clock & countdown timer (for BOTH Practice & Test!)
   useEffect(() => {
     if (stage !== 'session') return;
     const interval = setInterval(() => {
@@ -143,10 +174,11 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     return () => clearInterval(interval);
   }, [stage]);
 
-  // Auto-submit exam if countdown hits 0
+  // Auto-finish if countdown hits 0
   useEffect(() => {
-    if (stage === 'session' && mode === 'test' && remainingSec === 0 && !submitting) {
-      handleFinishTest(true);
+    if (stage === 'session' && remainingSec === 0 && !submitting) {
+      if (mode === 'test') handleFinishTest(true);
+      else handleFinishPractice(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remainingSec]);
@@ -155,9 +187,19 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     setSelectedTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   }
 
-  function startSessionFromQuestions(qList, targetMode, newSessionId = null) {
+  function computeInitialSeconds(qCount) {
+    if (timerType === 'per_q') return qCount * (Number(secPerQ) || 60);
+    if (timerType === 'total') {
+      const mins = Math.max(1, Number(totalMin) || 30);
+      return mins * 60;
+    }
+    return null;
+  }
+
+  function startSessionFromQuestions(qList, targetMode, newSessionId = null, customDurationSec = undefined, titleLabel = '') {
     setQuestions(qList);
     setSessionId(newSessionId);
+    setActivePublishedTitle(titleLabel);
     setCurrentIdx(0);
     setAnswers({});
     setPracticeResults({});
@@ -168,7 +210,8 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     setMaxSessionStreak(0);
     setResults(null);
     setReviewFilter('all');
-    setRemainingSec(targetMode === 'test' && secPerQ > 0 ? qList.length * secPerQ : null);
+    const initialSec = customDurationSec !== undefined ? customDurationSec : computeInitialSeconds(qList.length);
+    setRemainingSec(initialSec);
     setStage('session');
   }
 
@@ -221,14 +264,26 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     }
   }
 
-  // Handle option click in Practice vs Test
+  async function handleStartPublishedTest(pt) {
+    setStarting(true);
+    try {
+      const data = await api.startPublishedTest(pt.id);
+      setMode('test');
+      const limitSec = data.published_test.time_limit_min > 0 ? data.published_test.time_limit_min * 60 : null;
+      startSessionFromQuestions(data.questions, 'test', data.session.id, limitSec, data.published_test.title);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setStarting(false);
+    }
+  }
+
   async function handleSelectOption(mcq, opt) {
     if (mode === 'test') {
       setAnswers((prev) => ({ ...prev, [mcq.id]: opt }));
       return;
     }
 
-    // Practice Mode: instant reveal + persist answer + update streak
     if (practiceResults[mcq.id] || submitting) return;
     setAnswers((prev) => ({ ...prev, [mcq.id]: opt }));
     setSubmitting(true);
@@ -268,7 +323,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     }
   }
 
-  function handleFinishPractice() {
+  function handleFinishPractice(auto = false) {
     setShowCancelModal(false);
     const review = questions
       .filter((q) => practiceResults[q.id])
@@ -281,6 +336,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
       }));
 
     if (review.length === 0) {
+      if (auto) alert('Time is up!');
       setStage('mode');
       return;
     }
@@ -348,6 +404,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
       const data = await api.submitTest(sessionId, answeredList);
       setResults({
         mode: 'test',
+        title: activePublishedTitle,
         ...data,
         best_streak_in_session: data.max_streak_in_test,
         time_taken: elapsedSec,
@@ -368,46 +425,77 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
     const missed = results.review.filter((r) => !r.is_correct);
     if (missed.length === 0) return;
     setMode('practice');
-    startSessionFromQuestions(missed, 'practice', null);
+    startSessionFromQuestions(missed, 'practice', null, null);
   }
 
   const firstName = learner?.name ? learner.name.split(' ')[0] : '';
+  const nextPendingTest = publishedData.tests.find((t) => !t.my_attempt);
 
   /* =========================================================================
-   * STEP 1: WELCOME & MODE SELECTION (Practice vs. Exam/Test)
+   * STEP 1: WELCOME, TEST NOTIFICATIONS & STUDY MODE SELECTION
    * ======================================================================= */
   if (stage === 'mode') {
     return (
-      <div className="max-w-2xl mx-auto space-y-6">
-        <div className="text-center sm:text-left space-y-1.5">
+      <div className="max-w-3xl mx-auto space-y-5">
+        {/* Live Test Notification Banner if Admin published a new test */}
+        {nextPendingTest && (
+          <div className="rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-white p-4 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-100">
+                  New Test Assigned {publishedData.pending_count > 1 ? `(${publishedData.pending_count} pending)` : ''}
+                </div>
+                <div className="font-bold text-sm sm:text-base">{nextPendingTest.title}</div>
+                <div className="text-xs text-amber-50 mt-0.5">
+                  {nextPendingTest.question_count} MCQs ·{' '}
+                  {nextPendingTest.time_limit_min > 0 ? `${nextPendingTest.time_limit_min} min` : 'Untimed'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={starting}
+              onClick={() => handleStartPublishedTest(nextPendingTest)}
+              className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white text-amber-700 font-extrabold px-4 py-2 text-xs sm:text-sm hover:bg-amber-50 transition"
+            >
+              <Play className="w-4 h-4 shrink-0" />
+              Start Test
+            </button>
+          </div>
+        )}
+
+        <div className="text-center sm:text-left space-y-1">
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
             {firstName ? `Welcome, ${firstName}!` : 'Welcome to QuizSpark'}
           </h1>
           <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400">
-            How would you like to study today? ({meta.total_mcqs.toLocaleString()} MCQs in bank)
+            Choose how you want to study today ({meta.total_mcqs.toLocaleString()} MCQs in bank).
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* Practice Mode Card */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Practice Mode */}
           <button
             type="button"
             onClick={() => {
               setMode('practice');
               setStage('filters');
             }}
-            className="group text-left rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
+            className="group text-left rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 hover:border-indigo-500 dark:hover:border-indigo-500 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
           >
             <div className="space-y-3">
-              <div className="h-12 w-12 rounded-2xl bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                <BookOpen className="w-6 h-6" />
+              <div className="h-11 w-11 rounded-2xl bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <BookOpen className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
-                  Practice Mode
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
+                  Practice
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                  Learn at your own pace with instant right/wrong reveal, detailed explanations, and live streak cheers.
+                  Instant answer reveal, explanations, streak cheers, and optional timer.
                 </p>
               </div>
             </div>
@@ -417,34 +505,135 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             </div>
           </button>
 
-          {/* Exam / Test Mode Card */}
+          {/* Custom Self-Test */}
           <button
             type="button"
             onClick={() => {
               setMode('test');
               setStage('filters');
             }}
-            className="group text-left rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 hover:border-amber-500 dark:hover:border-amber-500 p-6 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
+            className="group text-left rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 hover:border-amber-500 dark:hover:border-amber-500 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
           >
             <div className="space-y-3">
-              <div className="h-12 w-12 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                <ClipboardCheck className="w-6 h-6" />
+              <div className="h-11 w-11 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <ClipboardCheck className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition">
-                  Take a Test
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition">
+                  Self-Test
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                  Real exam simulation: optional countdown timer, bookmark tricky questions, answers graded at the end.
+                  Build your own timed exam with question flagging and final grading.
                 </p>
               </div>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-600 dark:text-amber-400">
-              <span>Configure Exam</span>
+              <span>Configure Test</span>
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition" />
+            </div>
+          </button>
+
+          {/* Assigned / Live Tests from Admin */}
+          <button
+            type="button"
+            onClick={() => setStage('assigned')}
+            className="group relative text-left rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4"
+          >
+            {publishedData.pending_count > 0 && (
+              <span className="absolute top-4 right-4 rounded-full bg-rose-600 text-white px-2 py-0.5 text-[10px] font-extrabold">
+                {publishedData.pending_count} New
+              </span>
+            )}
+            <div className="space-y-3">
+              <div className="h-11 w-11 rounded-2xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
+                  Assigned Tests
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Official tests published by your instructor ({publishedData.tests.length} active).
+                </p>
+              </div>
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+              <span>View Tests</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition" />
             </div>
           </button>
         </div>
+      </div>
+    );
+  }
+
+  /* =========================================================================
+   * ASSIGNED TESTS LIST (Published by Admin)
+   * ======================================================================= */
+  if (stage === 'assigned') {
+    return (
+      <div className="max-w-2xl mx-auto space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setStage('mode')}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+          >
+            <ArrowLeft className="w-4 h-4" /> Back to Home
+          </button>
+          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+            {publishedData.tests.length} Active Test(s)
+          </span>
+        </div>
+
+        <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+          Assigned Tests
+        </h1>
+
+        {publishedData.tests.length === 0 ? (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500">
+            No assigned tests published right now. Try Practice or Self-Test!
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {publishedData.tests.map((pt) => (
+              <div
+                key={pt.id}
+                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-bold text-base text-slate-900 dark:text-white">{pt.title}</h2>
+                    {pt.my_attempt ? (
+                      <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 text-[11px] font-bold">
+                        Completed: {pt.my_attempt.correct_count}/{pt.my_attempt.total_questions} ({pt.my_attempt.accuracy}%)
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 text-[11px] font-bold">
+                        Pending
+                      </span>
+                    )}
+                  </div>
+                  {pt.description && <p className="text-xs text-slate-500">{pt.description}</p>}
+                  <div className="text-xs font-medium text-slate-500">
+                    {pt.question_count} MCQs ·{' '}
+                    {pt.time_limit_min > 0 ? `${pt.time_limit_min} min limit` : 'Untimed'}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={starting}
+                  onClick={() => handleStartPublishedTest(pt)}
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 text-sm transition"
+                >
+                  <Play className="w-4 h-4 shrink-0" />
+                  {pt.my_attempt ? 'Retake Test' : 'Start Test'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -471,7 +660,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
                   : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'
               }`}
             >
-              {mode === 'test' ? 'Test Mode · Step 2 of 3' : 'Practice Mode · Step 2 of 3'}
+              {mode === 'test' ? 'Self-Test · Step 2 of 3' : 'Practice · Step 2 of 3'}
             </span>
           </div>
 
@@ -484,7 +673,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             </p>
           </div>
 
-          {/* Live Bank Count */}
           <div className="rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/70 px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-indigo-900 dark:text-indigo-200">
               <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -615,7 +803,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             onClick={() => setStage('count')}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-3.5 text-sm sm:text-base transition"
           >
-            <span>{matchingCount === 0 ? 'No MCQs Match These Filters' : 'Continue to Question Count'}</span>
+            <span>{matchingCount === 0 ? 'No MCQs Match These Filters' : 'Continue to Count & Timer'}</span>
             <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
         </div>
@@ -624,7 +812,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
   }
 
   /* =========================================================================
-   * STEP 3: CHOOSE NUMBER OF MCQS (& TIMER FOR TEST MODE) -> START
+   * STEP 3: QUESTION COUNT & TIMER (Untimed / Per-Question / Total Minutes)
    * ======================================================================= */
   if (stage === 'count') {
     return (
@@ -705,39 +893,84 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
                 setCustomCount(e.target.value);
                 setCountMode(e.target.value ? 'CUSTOM' : '20');
               }}
-              placeholder="Or enter any custom number (e.g., 15, 75)..."
+              placeholder="Or enter any custom number (e.g., 15, 30, 75)..."
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-4 py-2.5 text-sm"
             />
           </div>
 
-          {/* Exam Timer Option (Test Mode only) */}
-          {mode === 'test' && (
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5" /> Exam Timer (Optional)
-              </label>
+          {/* Flexible Timer Options (for BOTH Practice & Self-Test) */}
+          <div className="space-y-3">
+            <label className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" /> Timer (Optional)
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: 'none', label: 'Untimed' },
+                { id: 'per_q', label: 'Per MCQ' },
+                { id: 'total', label: 'Total Minutes' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTimerType(t.id)}
+                  className={`rounded-xl border py-2.5 text-xs sm:text-sm font-bold transition ${
+                    timerType === t.id
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {timerType === 'per_q' && (
               <div className="grid grid-cols-3 gap-2">
-                {[
-                  { val: 0, label: 'Untimed' },
-                  { val: 30, label: '30 sec / Q' },
-                  { val: 60, label: '60 sec / Q' },
-                ].map((opt) => (
+                {[30, 60, 90].map((s) => (
                   <button
-                    key={opt.val}
+                    key={s}
                     type="button"
-                    onClick={() => setSecPerQ(opt.val)}
-                    className={`rounded-xl border py-2.5 text-xs sm:text-sm font-bold transition ${
-                      secPerQ === opt.val
+                    onClick={() => setSecPerQ(s)}
+                    className={`rounded-xl border py-2 text-xs font-bold transition ${
+                      secPerQ === s
                         ? 'border-amber-500 bg-amber-500 text-white'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {opt.label}
+                    {s} sec / MCQ
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+
+            {timerType === 'total' && (
+              <div className="flex flex-wrap items-center gap-2">
+                {[15, 30, 40, 60].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setTotalMin(String(m))}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                      totalMin === String(m)
+                        ? 'border-amber-500 bg-amber-500 text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {m} min
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={totalMin}
+                  onChange={(e) => setTotalMin(e.target.value)}
+                  placeholder="Custom min"
+                  className="w-28 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold"
+                />
+              </div>
+            )}
+          </div>
 
           {setupError && (
             <p className="text-sm text-rose-600 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl px-4 py-2.5">
@@ -755,7 +988,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             }`}
           >
             <Play className="w-5 h-5 shrink-0" />
-            {starting ? 'Starting...' : mode === 'test' ? 'Start Exam Now' : 'Start Practice Now'}
+            {starting ? 'Starting...' : mode === 'test' ? 'Start Self-Test' : 'Start Practice'}
           </button>
         </form>
       </div>
@@ -764,7 +997,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
 
   /* =========================================================================
    * STEP 4: ACTIVE SESSION — DISTRACTION-FREE FOCUS MODE
-   * Single slim top bar (Cancel + Mode/Timer + Streak/Right or Flag), NO bottom bar, NO Map!
    * ======================================================================= */
   if (stage === 'session') {
     const q = questions[currentIdx];
@@ -786,15 +1018,12 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
         {/* Single Slim Sticky Focus Header */}
         <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 -mt-3 sm:-mt-5 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
           <div className="h-14 flex items-center justify-between gap-2">
-            {/* Left: Cancel / Exit */}
+            {/* Left: Cancel */}
             <button
               type="button"
               onClick={() => {
-                if (answeredCount === 0) {
-                  setStage('mode');
-                } else {
-                  setShowCancelModal(true);
-                }
+                if (answeredCount === 0) setStage('mode');
+                else setShowCancelModal(true);
               }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 transition shrink-0"
             >
@@ -802,21 +1031,19 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
               <span>Cancel</span>
             </button>
 
-            {/* Center: Mode Pill + Optional Exam Timer */}
+            {/* Center: Mode Pill + Timer (shown for BOTH Practice and Test!) */}
             <div className="flex items-center gap-2 min-w-0">
               <span
                 className={`rounded-lg px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide shrink-0 ${
-                  mode === 'test'
-                    ? 'bg-amber-500 text-white'
-                    : 'bg-indigo-600 text-white'
+                  mode === 'test' ? 'bg-amber-500 text-white' : 'bg-indigo-600 text-white'
                 }`}
               >
-                {mode === 'test' ? 'Exam' : 'Practice'}
+                {activePublishedTitle ? 'Assigned' : mode === 'test' ? 'Test' : 'Practice'}
               </span>
-              {mode === 'test' && remainingSec !== null && (
+              {remainingSec !== null && (
                 <span
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold shrink-0 ${
-                    remainingSec <= 30
+                    remainingSec <= 60
                       ? 'bg-rose-600 text-white animate-pulse'
                       : 'bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
                   }`}
@@ -827,21 +1054,15 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
               )}
             </div>
 
-            {/* Right: Live Streak & Right (Practice) OR Flag Toggle (Test) */}
+            {/* Right: Streak & Right (Practice) OR Flag (Test) */}
             <div className="flex items-center gap-1.5 shrink-0">
               {mode === 'practice' ? (
                 <>
-                  <span
-                    title="Correct answers"
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300"
-                  >
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     {practiceRightCount}
                   </span>
-                  <span
-                    title="Current streak"
-                    className="inline-flex items-center gap-1 rounded-lg bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-900 px-2.5 py-1 text-xs font-bold text-orange-600 dark:text-orange-300"
-                  >
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-900 px-2.5 py-1 text-xs font-bold text-orange-600 dark:text-orange-300">
                     <Flame className="w-3.5 h-3.5 shrink-0" />
                     {streak}
                   </span>
@@ -865,7 +1086,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             </div>
           </div>
 
-          {/* Slim Progress Bar attached to bottom of Focus Header */}
           <div className="-mx-4 sm:-mx-6 h-1 bg-slate-200/70 dark:bg-slate-800 overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${
@@ -876,7 +1096,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
           </div>
         </header>
 
-        {/* Active MCQ Card */}
         {q && (
           <McqCard
             mcq={q}
@@ -889,7 +1108,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
           />
         )}
 
-        {/* Previous & Next (Finish & Score only appears on the last question!) */}
         <div className="flex items-center justify-between gap-3 pt-1">
           <button
             type="button"
@@ -913,22 +1131,21 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             <button
               type="button"
               disabled={submitting}
-              onClick={() => (mode === 'test' ? handleFinishTest(false) : handleFinishPractice())}
+              onClick={() => (mode === 'test' ? handleFinishTest(false) : handleFinishPractice(false))}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-5 sm:px-6 py-2.5 text-sm transition"
             >
               <Send className="w-4 h-4 shrink-0" />
-              <span>{mode === 'test' ? 'Submit Exam' : 'Finish & Score'}</span>
+              <span>{mode === 'test' ? 'Submit Test' : 'Finish & Score'}</span>
             </button>
           )}
         </div>
 
-        {/* Cancel / Early Exit Modal */}
         {showCancelModal && (
           <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                  Leave this {mode === 'test' ? 'exam' : 'session'}?
+                  Leave this {mode === 'test' ? 'test' : 'session'}?
                 </h2>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                   You&apos;ve answered {answeredCount} of {questions.length} questions so far.
@@ -938,7 +1155,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
               <div className="space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => (mode === 'test' ? handleFinishTest(true) : handleFinishPractice())}
+                  onClick={() => (mode === 'test' ? handleFinishTest(true) : handleFinishPractice(false))}
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 text-sm transition"
                 >
                   <Send className="w-4 h-4 shrink-0" />
@@ -971,7 +1188,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
   }
 
   /* =========================================================================
-   * STEP 5: POLISHED END-OF-SESSION SCORECARD (Clean Focus Header, No Bottom Bar)
+   * STEP 5: POLISHED END-OF-SESSION SCORECARD
    * ======================================================================= */
   const acc = results?.accuracy || 0;
   const radius = 52;
@@ -993,7 +1210,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      {/* Slim Scorecard Header with Back to Home */}
       <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 px-4 sm:px-6 -mt-3 sm:-mt-5 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80">
         <div className="h-14 flex items-center justify-between gap-2">
           <button
@@ -1004,16 +1220,14 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             <Home className="w-4 h-4 shrink-0" />
             <span>Back to Home</span>
           </button>
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            {results.mode === 'test' ? 'Exam Results' : 'Practice Results'}
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+            {results.title || (results.mode === 'test' ? 'Test Results' : 'Practice Results')}
           </span>
         </div>
       </header>
 
-      {/* Hero Scorecard with SVG Circular Progress Ring */}
       <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950 text-white p-6 sm:p-8 shadow-xl">
         <div className="flex flex-col sm:flex-row items-center gap-6">
-          {/* Circular Score Ring */}
           <div className="relative h-32 w-32 shrink-0 flex items-center justify-center">
             <svg className="h-32 w-32 -rotate-90" viewBox="0 0 120 120">
               <circle cx="60" cy="60" r={radius} stroke="rgba(255,255,255,0.15)" strokeWidth="10" fill="none" />
@@ -1040,7 +1254,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-bold">
               <Trophy className={`w-3.5 h-3.5 ${tier.color}`} />
               <span>{tier.label}</span>
-              <span className="text-indigo-200">· {results.mode === 'test' ? 'Exam' : 'Practice'}</span>
+              <span className="text-indigo-200">· {results.mode === 'test' ? 'Test' : 'Practice'}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold">
               {results.correct_count} out of {results.total_questions} Right
@@ -1049,7 +1263,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
           </div>
         </div>
 
-        {/* 4 Stat Tiles */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
           <div className="rounded-2xl bg-white/10 p-3.5">
             <div className="text-xs text-indigo-200">Right</div>
@@ -1070,7 +1283,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
         </div>
       </div>
 
-      {/* Action Buttons */}
       <div className="flex flex-wrap items-center gap-2.5">
         {results.wrong_count > 0 && (
           <button
@@ -1092,7 +1304,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
         </button>
       </div>
 
-      {/* Chapter Breakdown */}
       {results.chapter_breakdown?.length > 0 && (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
           <h2 className="text-base sm:text-lg font-bold mb-4">Chapter Strength Breakdown</h2>
@@ -1119,7 +1330,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
         </div>
       )}
 
-      {/* Review Filter Tabs (All / Wrong Only / Flagged) */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-bold">Answer Review</h2>

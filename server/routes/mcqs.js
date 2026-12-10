@@ -2,7 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const pdfParse = require('pdf-parse');
 const { pool } = require('../db');
-const { requireAdmin, requirePermission } = require('../middleware/auth');
+const { requireAdmin, requirePermission, requireAnyPermission } = require('../middleware/auth');
 const { AI_GENERATION_PROMPT, normalizeTags, parseMcqText } = require('../utils/regexParser');
 const { extractMcqsWithAI } = require('../utils/aiExtractor');
 
@@ -249,7 +249,7 @@ router.post('/practice/answer', async (req, res, next) => {
 });
 
 // ADMIN TAXONOMY MANAGEMENT (Unlimited Books, Units, Chapters, Topics, Tags)
-router.get('/taxonomy', requireAdmin, requirePermission('can_upload'), async (_req, res, next) => {
+router.get('/taxonomy', requireAdmin, requireAnyPermission('can_upload', 'can_manage_bank'), async (_req, res, next) => {
   try {
     const { rows } = await pool.query('SELECT id, kind, name, created_at FROM taxonomy ORDER BY kind ASC, name ASC');
     res.json({ items: rows });
@@ -258,7 +258,7 @@ router.get('/taxonomy', requireAdmin, requirePermission('can_upload'), async (_r
   }
 });
 
-router.post('/taxonomy', requireAdmin, requirePermission('can_upload'), async (req, res, next) => {
+router.post('/taxonomy', requireAdmin, requirePermission('can_manage_bank'), async (req, res, next) => {
   try {
     const { kind, name } = req.body || {};
     const validKinds = ['book', 'unit', 'chapter', 'topic', 'tag'];
@@ -279,7 +279,7 @@ router.post('/taxonomy', requireAdmin, requirePermission('can_upload'), async (r
   }
 });
 
-router.delete('/taxonomy/:id', requireAdmin, requirePermission('can_upload'), async (req, res, next) => {
+router.delete('/taxonomy/:id', requireAdmin, requirePermission('can_manage_bank'), async (req, res, next) => {
   try {
     await pool.query('DELETE FROM taxonomy WHERE id = $1', [Number(req.params.id)]);
     res.json({ deleted: true });
@@ -352,9 +352,17 @@ router.post('/parse-images', requireAdmin, requirePermission('can_upload'), uplo
   }
 });
 
-// POST /api/mcqs/bulk-save (Batched 500-row Postgres transaction after Admin Verification)
-router.post('/bulk-save', requireAdmin, requirePermission('can_upload'), async (req, res, next) => {
-  const { items } = req.body || {};
+// POST /api/mcqs/bulk-save (Batched 500-row Postgres transaction; supports 'published' or 'draft')
+router.post('/bulk-save', requireAdmin, requireAnyPermission('can_upload', 'can_manage_bank'), async (req, res, next) => {
+  const { items, status = 'published' } = req.body || {};
+  const targetStatus = status === 'draft' ? 'draft' : 'published';
+
+  if (targetStatus === 'published' && !req.admin.is_super_admin && !req.admin.can_manage_bank) {
+    return res.status(403).json({
+      error: "Access denied: missing 'can_manage_bank' permission to publish directly. Save as draft instead.",
+    });
+  }
+
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'No verified MCQs provided to save.' });
   }
@@ -394,7 +402,7 @@ router.post('/bulk-save', requireAdmin, requirePermission('can_upload'), async (
       const batch = cleanItems.slice(i, i + BATCH_SIZE);
       const values = [];
       const placeholders = batch.map((item, idx) => {
-        const base = idx * 13;
+        const base = idx * 14;
         values.push(
           item.book,
           item.unit,
@@ -408,9 +416,10 @@ router.post('/bulk-save', requireAdmin, requirePermission('can_upload'), async (
           item.correct_option,
           item.explanation,
           item.tags,
+          targetStatus,
           req.admin.id
         );
-        return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, $${base + 11}, $${base + 12}, 'published', $${base + 13})`;
+        return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, $${base + 11}, $${base + 12}, $${base + 13}, $${base + 14})`;
       });
 
       await client.query(
@@ -423,7 +432,7 @@ router.post('/bulk-save', requireAdmin, requirePermission('can_upload'), async (
     }
 
     await client.query('COMMIT');
-    res.status(201).json({ inserted: insertedCount });
+    res.status(201).json({ inserted: insertedCount, status: targetStatus });
   } catch (err) {
     await client.query('ROLLBACK');
     next(err);
@@ -432,23 +441,79 @@ router.post('/bulk-save', requireAdmin, requirePermission('can_upload'), async (
   }
 });
 
-// GET /api/mcqs/manage
-router.get('/manage', requireAdmin, requirePermission('can_upload'), async (req, res, next) => {
+// POST /api/mcqs/publish-drafts — Publish selected draft IDs or all drafts
+router.post('/publish-drafts', requireAdmin, requirePermission('can_manage_bank'), async (req, res, next) => {
   try {
-    const { search = '', chapter = 'ALL', tag = 'ALL', page = 1, page_size = 25 } = req.query;
+    const { ids, all } = req.body || {};
+    let result;
+    if (all === true) {
+      result = await pool.query(
+        `UPDATE mcqs SET status = 'published' WHERE status = 'draft' RETURNING id`
+      );
+    } else if (Array.isArray(ids) && ids.length > 0) {
+      const cleanIds = ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
+      if (cleanIds.length === 0) {
+        return res.status(400).json({ error: 'No valid draft IDs provided.' });
+      }
+      result = await pool.query(
+        `UPDATE mcqs SET status = 'published' WHERE status = 'draft' AND id = ANY($1::int[]) RETURNING id`,
+        [cleanIds]
+      );
+    } else {
+      return res.status(400).json({ error: 'Provide draft IDs or set all: true.' });
+    }
+
+    res.json({ published: result.rowCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/mcqs/manage — Manage Question Bank ('published') or Drafts ('draft')
+router.get('/manage', requireAdmin, requireAnyPermission('can_upload', 'can_manage_bank'), async (req, res, next) => {
+  try {
+    const {
+      search = '',
+      book = 'ALL',
+      unit = 'ALL',
+      chapter = 'ALL',
+      unit_topic = 'ALL',
+      tag = 'ALL',
+      status = 'published',
+      page = 1,
+      page_size = 25,
+    } = req.query;
     const limit = Math.min(Math.max(Number(page_size) || 25, 1), 100);
     const offset = (Math.max(Number(page) || 1, 1) - 1) * limit;
 
     const conditions = [];
     const params = [];
 
+    if (status && status !== 'ALL') {
+      const cleanStatus = status === 'draft' ? 'draft' : 'published';
+      params.push(cleanStatus);
+      conditions.push(`status = $${params.length}`);
+    }
+
     if (search.trim()) {
       params.push(`%${search.trim()}%`);
       conditions.push(`(question_text ILIKE $${params.length} OR book ILIKE $${params.length} OR unit ILIKE $${params.length} OR chapter ILIKE $${params.length} OR unit_topic ILIKE $${params.length})`);
     }
+    if (book && book !== 'ALL') {
+      params.push(String(book));
+      conditions.push(`book = $${params.length}`);
+    }
+    if (unit && unit !== 'ALL') {
+      params.push(String(unit));
+      conditions.push(`unit = $${params.length}`);
+    }
     if (chapter && chapter !== 'ALL') {
       params.push(String(chapter));
       conditions.push(`chapter = $${params.length}`);
+    }
+    if (unit_topic && unit_topic !== 'ALL') {
+      params.push(String(unit_topic));
+      conditions.push(`unit_topic = $${params.length}`);
     }
     if (tag && tag !== 'ALL') {
       params.push(String(tag));
@@ -460,7 +525,7 @@ router.get('/manage', requireAdmin, requirePermission('can_upload'), async (req,
 
     params.push(limit, offset);
     const rowsRes = await pool.query(
-      `SELECT id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, created_at
+      `SELECT id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, status, created_at
        FROM mcqs ${where}
        ORDER BY id DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -478,9 +543,8 @@ router.get('/manage', requireAdmin, requirePermission('can_upload'), async (req,
   }
 });
 
-
-// PUT /api/mcqs/:id — Edit an existing MCQ in the Question Bank
-router.put('/:id', requireAdmin, requirePermission('can_upload'), async (req, res, next) => {
+// PUT /api/mcqs/:id — Edit an existing MCQ (published or draft)
+router.put('/:id', requireAdmin, requireAnyPermission('can_upload', 'can_manage_bank'), async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const {
@@ -496,7 +560,19 @@ router.put('/:id', requireAdmin, requirePermission('can_upload'), async (req, re
       correct_option,
       explanation,
       tags,
+      status,
     } = req.body || {};
+
+    const existingRes = await pool.query('SELECT id, status FROM mcqs WHERE id = $1', [id]);
+    if (existingRes.rows.length === 0) return res.status(404).json({ error: 'MCQ not found.' });
+    const currentStatus = existingRes.rows[0].status;
+    const nextStatus = status === 'draft' || status === 'published' ? status : currentStatus;
+
+    if ((currentStatus === 'published' || nextStatus === 'published') && !req.admin.is_super_admin && !req.admin.can_manage_bank) {
+      return res.status(403).json({
+        error: "Access denied: missing 'can_manage_bank' permission to edit or publish bank MCQs.",
+      });
+    }
 
     const ans = String(correct_option || '').trim().toUpperCase();
     if (!question_text || !option_a || !option_b || !option_c || !option_d || !['A', 'B', 'C', 'D'].includes(ans)) {
@@ -507,9 +583,9 @@ router.put('/:id', requireAdmin, requirePermission('can_upload'), async (req, re
       `UPDATE mcqs
        SET book = $1, unit = $2, chapter = $3, unit_topic = $4,
            question_text = $5, option_a = $6, option_b = $7, option_c = $8, option_d = $9,
-           correct_option = $10, explanation = $11, tags = $12
-       WHERE id = $13
-       RETURNING id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, created_at`,
+           correct_option = $10, explanation = $11, tags = $12, status = $13
+       WHERE id = $14
+       RETURNING id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, status, created_at`,
       [
         String(book || 'General Book').trim() || 'General Book',
         String(unit || 'General Unit').trim() || 'General Unit',
@@ -523,11 +599,11 @@ router.put('/:id', requireAdmin, requirePermission('can_upload'), async (req, re
         ans,
         String(explanation || '').trim(),
         normalizeTags(tags, ['General']),
+        nextStatus,
         id,
       ]
     );
 
-    if (rows.length === 0) return res.status(404).json({ error: 'MCQ not found.' });
     res.json({ mcq: rows[0] });
   } catch (err) {
     next(err);
@@ -535,11 +611,19 @@ router.put('/:id', requireAdmin, requirePermission('can_upload'), async (req, re
 });
 
 // DELETE /api/mcqs/:id
-router.delete('/:id', requireAdmin, requirePermission('can_upload'), async (req, res, next) => {
+router.delete('/:id', requireAdmin, requireAnyPermission('can_upload', 'can_manage_bank'), async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const result = await pool.query('DELETE FROM mcqs WHERE id = $1 RETURNING id', [id]);
-    if (result.rows.length === 0) return res.status(404).json({ error: 'MCQ not found.' });
+    const existingRes = await pool.query('SELECT id, status FROM mcqs WHERE id = $1', [id]);
+    if (existingRes.rows.length === 0) return res.status(404).json({ error: 'MCQ not found.' });
+
+    if (existingRes.rows[0].status === 'published' && !req.admin.is_super_admin && !req.admin.can_manage_bank) {
+      return res.status(403).json({
+        error: "Access denied: missing 'can_manage_bank' permission to delete published MCQs.",
+      });
+    }
+
+    await pool.query('DELETE FROM mcqs WHERE id = $1', [id]);
     res.json({ deleted: true });
   } catch (err) {
     next(err);

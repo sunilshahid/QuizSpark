@@ -101,7 +101,7 @@ router.patch('/me', async (req, res, next) => {
   }
 });
 
-// GET /api/learners/progress (Personal progress dashboard for the active learner)
+// GET /api/learners/progress (Personal progress dashboard with weak topics & clickable attempt history)
 router.get('/progress', async (req, res, next) => {
   try {
     const token = req.headers['x-learner-token'];
@@ -119,40 +119,80 @@ router.get('/progress', async (req, res, next) => {
     }
     const learner = learnerRes.rows[0];
 
-    const summaryRes = await pool.query(
-      `SELECT
-         COUNT(*)::int AS total_attempted,
-         COALESCE(SUM(CASE WHEN is_correct THEN 1 ELSE 0 END), 0)::int AS total_right
-       FROM learner_answers
-       WHERE learner_id = $1`,
-      [learner.id]
-    );
-
-    const chapterRes = await pool.query(
-      `SELECT
-         m.chapter,
-         COUNT(*)::int AS attempted,
-         COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
-       FROM learner_answers la
-       JOIN mcqs m ON m.id = la.mcq_id
-       WHERE la.learner_id = $1
-       GROUP BY m.chapter
-       ORDER BY attempted DESC, m.chapter ASC`,
-      [learner.id]
-    );
-
-    const testsRes = await pool.query(
-      `SELECT id, chapter_filter, tag_filter, total_questions, correct_count, created_at, completed_at
-       FROM test_sessions
-       WHERE learner_id = $1 AND mode = 'test' AND completed_at IS NOT NULL
-       ORDER BY completed_at DESC
-       LIMIT 20`,
-      [learner.id]
-    );
+    const [summaryRes, chapterRes, topicRes, testsRes, attemptsRes] = await Promise.all([
+      pool.query(
+        `SELECT
+           COUNT(*)::int AS total_attempted,
+           COALESCE(SUM(CASE WHEN is_correct THEN 1 ELSE 0 END), 0)::int AS total_right
+         FROM learner_answers
+         WHERE learner_id = $1`,
+        [learner.id]
+      ),
+      pool.query(
+        `SELECT
+           m.chapter,
+           COUNT(*)::int AS attempted,
+           COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
+         FROM learner_answers la
+         JOIN mcqs m ON m.id = la.mcq_id
+         WHERE la.learner_id = $1
+         GROUP BY m.chapter
+         ORDER BY attempted DESC, m.chapter ASC`,
+        [learner.id]
+      ),
+      pool.query(
+        `SELECT
+           m.chapter,
+           m.unit_topic,
+           COUNT(*)::int AS attempted,
+           COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
+         FROM learner_answers la
+         JOIN mcqs m ON m.id = la.mcq_id
+         WHERE la.learner_id = $1
+         GROUP BY m.chapter, m.unit_topic
+         ORDER BY (COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::float / COUNT(*)) ASC, COUNT(*) DESC`,
+        [learner.id]
+      ),
+      pool.query(
+        `SELECT ts.id, ts.chapter_filter, ts.tag_filter, ts.total_questions, ts.correct_count,
+                ts.created_at, ts.completed_at, pt.title AS published_test_title
+         FROM test_sessions ts
+         LEFT JOIN published_tests pt ON pt.id = ts.published_test_id
+         WHERE ts.learner_id = $1 AND ts.mode = 'test' AND ts.completed_at IS NOT NULL
+         ORDER BY ts.completed_at DESC
+         LIMIT 20`,
+        [learner.id]
+      ),
+      pool.query(
+        `SELECT la.id AS attempt_id, la.mcq_id, la.selected_option, la.is_correct, la.answered_at,
+                m.book, m.unit, m.chapter, m.unit_topic, m.question_text,
+                m.option_a, m.option_b, m.option_c, m.option_d, m.correct_option, m.explanation
+         FROM learner_answers la
+         JOIN mcqs m ON m.id = la.mcq_id
+         WHERE la.learner_id = $1
+         ORDER BY la.answered_at DESC
+         LIMIT 100`,
+        [learner.id]
+      ),
+    ]);
 
     const totalAttempted = summaryRes.rows[0].total_attempted;
     const totalRight = summaryRes.rows[0].total_right;
     const accuracy = totalAttempted > 0 ? Math.round((totalRight / totalAttempted) * 100) : 0;
+
+    const topics = topicRes.rows.map((t) => {
+      const acc = t.attempted > 0 ? Math.round((t.right_count / t.attempted) * 100) : 0;
+      return {
+        chapter: t.chapter,
+        unit_topic: t.unit_topic,
+        attempted: t.attempted,
+        right_count: t.right_count,
+        wrong_count: t.attempted - t.right_count,
+        accuracy: acc,
+      };
+    });
+
+    const needsImprovement = topics.filter((t) => t.wrong_count > 0 && t.accuracy < 75).slice(0, 6);
 
     res.json({
       learner,
@@ -171,10 +211,13 @@ router.get('/progress', async (req, res, next) => {
         right_count: c.right_count,
         accuracy: c.attempted > 0 ? Math.round((c.right_count / c.attempted) * 100) : 0,
       })),
+      topics,
+      needs_improvement: needsImprovement,
       recent_tests: testsRes.rows.map((t) => ({
         ...t,
         accuracy: t.total_questions > 0 ? Math.round((t.correct_count / t.total_questions) * 100) : 0,
       })),
+      attempts: attemptsRes.rows,
     });
   } catch (err) {
     next(err);

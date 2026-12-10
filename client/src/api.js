@@ -55,6 +55,9 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  // System Health / Version
+  getHealth: () => request('/health'),
+
   // Learners
   createLearner: (payload) => request('/learners', { method: 'POST', body: payload }),
   getCurrentLearner: () => request('/learners/me'),
@@ -73,9 +76,19 @@ export const api = {
   },
   submitPracticeAnswer: (payload) => request('/mcqs/practice/answer', { method: 'POST', body: payload }),
 
-  // Tests
+  // Self-Tests & Published Tests
   startTest: (payload) => request('/tests/start', { method: 'POST', body: payload }),
   submitTest: (sessionId, answers) => request(`/tests/${sessionId}/submit`, { method: 'POST', body: { answers } }),
+  getPublishedTests: () => request('/tests/published'),
+  startPublishedTest: (id) => request(`/tests/published/${id}/start`, { method: 'POST' }),
+
+  // Admin Published Tests & Results
+  getAdminPublishedTests: () => request('/tests/admin/published'),
+  createPublishedTest: (payload) => request('/tests/admin/published', { method: 'POST', body: payload }),
+  togglePublishedTest: (id, is_active) => request(`/tests/admin/published/${id}`, { method: 'PATCH', body: { is_active } }),
+  deletePublishedTest: (id) => request(`/tests/admin/published/${id}`, { method: 'DELETE' }),
+  getPublishedTestResults: (id) => request(`/tests/admin/published/${id}/results`),
+  getAdminSessionAnswers: (sessionId) => request(`/tests/admin/sessions/${sessionId}/answers`),
 
   // Admin Auth & Team
   adminLogin: (payload) => request('/auth/login', { method: 'POST', body: payload }),
@@ -90,11 +103,13 @@ export const api = {
   addTaxonomy: (payload) => request('/mcqs/taxonomy', { method: 'POST', body: payload }),
   deleteTaxonomy: (id) => request(`/mcqs/taxonomy/${id}`, { method: 'DELETE' }),
 
-  // Admin Uploader & Bank Management
+  // Admin Uploader, Drafts & Bank Management
   parseTextMcqs: (payload) => request('/mcqs/parse-text', { method: 'POST', body: payload }),
   parsePdfMcqs: (formData) => request('/mcqs/parse-pdf', { method: 'POST', body: formData }),
   parseImageMcqs: (formData) => request('/mcqs/parse-images', { method: 'POST', body: formData }),
-  bulkSaveMcqs: (items) => request('/mcqs/bulk-save', { method: 'POST', body: { items } }),
+  bulkSaveMcqs: (items, status = 'published') =>
+    request('/mcqs/bulk-save', { method: 'POST', body: { items, status } }),
+  publishDrafts: (payload) => request('/mcqs/publish-drafts', { method: 'POST', body: payload }),
   manageMcqs: (params) => {
     const qs = new URLSearchParams(params).toString();
     return request(`/mcqs/manage?${qs}`);

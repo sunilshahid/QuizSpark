@@ -13,14 +13,19 @@ const adminRoutes = require('./routes/admin');
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
+const SERVER_STARTED_AT = new Date().toISOString();
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Health check for Lightsail / Nginx / Docker
+// Health check & build/version signal for update detection
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', ai_extractor_enabled: Boolean(process.env.GEMINI_API_KEY) });
+  res.json({
+    status: 'ok',
+    ai_extractor_enabled: Boolean(process.env.GEMINI_API_KEY),
+    version: SERVER_STARTED_AT,
+  });
 });
 
 // REST API Routes (shared by Web App now & future Mobile App)

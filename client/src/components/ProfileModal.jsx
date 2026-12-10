@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Flame, Pencil, Save, UserPlus, UserRound, X } from 'lucide-react';
+import { Flame, Pencil, RefreshCw, Save, UserPlus, UserRound, X } from 'lucide-react';
 import { api } from '../api';
 
 export default function ProfileModal({ learner, onUpdated, onSwitchUser, onClose }) {
@@ -96,6 +96,15 @@ export default function ProfileModal({ learner, onUpdated, onSwitchUser, onClose
                 Switch User
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-300 font-semibold py-2 text-xs hover:border-indigo-400 transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+              Refresh App for Latest Updates
+            </button>
           </div>
         ) : (
           <form onSubmit={handleSave} className="space-y-4">

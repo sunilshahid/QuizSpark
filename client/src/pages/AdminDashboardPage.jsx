@@ -5,7 +5,9 @@ import {
   ArrowLeft,
   ArrowRight,
   BarChart3,
+  Bell,
   CheckCircle2,
+  ClipboardCheck,
   Database,
   Download,
   Eye,
@@ -30,6 +32,7 @@ import {
   UserPlus,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { api, getAdminToken, setAdminToken } from '../api';
 
@@ -62,6 +65,8 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
         setAdmin(me);
         setMeta(m);
         if (me.is_super_admin || me.can_upload) setActiveTab('manual');
+        else if (me.can_manage_bank) setActiveTab('drafts');
+        else if (me.can_create_tests || me.can_view_test_results) setActiveTab('tests');
         else if (me.can_view_data) setActiveTab('analytics');
         else if (me.can_create_admin) setActiveTab('team');
       })
@@ -83,14 +88,19 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   if (!admin) return null;
 
   const canUpload = admin.is_super_admin || admin.can_upload;
+  const canManageBank = admin.is_super_admin || admin.can_manage_bank;
+  const canCreateTests = admin.is_super_admin || admin.can_create_tests;
+  const canViewTestResults = admin.is_super_admin || admin.can_view_test_results;
   const canViewData = admin.is_super_admin || admin.can_view_data;
   const canCreateAdmin = admin.is_super_admin || admin.can_create_admin;
 
   const tabs = [
     canUpload && { id: 'manual', label: 'Create MCQs', icon: PlusCircle },
     canUpload && { id: 'bulk', label: 'Bulk Import', icon: Upload },
-    canUpload && { id: 'categories', label: 'Categories & Tags', icon: FolderTree },
-    canUpload && { id: 'bank', label: 'Question Bank', icon: Database },
+    (canUpload || canManageBank) && { id: 'drafts', label: 'Drafts', icon: Save },
+    (canCreateTests || canViewTestResults) && { id: 'tests', label: 'Published Tests', icon: ClipboardCheck },
+    canManageBank && { id: 'categories', label: 'Categories & Tags', icon: FolderTree },
+    canManageBank && { id: 'bank', label: 'Question Bank', icon: Database },
     canViewData && { id: 'analytics', label: 'Learner Data', icon: BarChart3 },
     canCreateAdmin && { id: 'team', label: 'Admins & Roles', icon: Users },
   ].filter(Boolean);
@@ -261,15 +271,85 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
         </aside>
 
         <div className="lg:col-span-9 min-w-0">
-          {activeTab === 'manual' && canUpload && <ManualCreatorSection meta={meta} onSaved={refreshMeta} />}
-          {activeTab === 'bulk' && canUpload && <BulkImportSection meta={meta} onSaved={refreshMeta} />}
-          {activeTab === 'categories' && canUpload && <CategoriesSection onChanged={refreshMeta} />}
-          {activeTab === 'bank' && canUpload && <QuestionBankSection meta={meta} onChanged={refreshMeta} />}
+          {activeTab === 'manual' && canUpload && (
+            <ManualCreatorSection meta={meta} canManageBank={canManageBank} onSaved={refreshMeta} />
+          )}
+          {activeTab === 'bulk' && canUpload && (
+            <BulkImportSection meta={meta} canManageBank={canManageBank} onSaved={refreshMeta} />
+          )}
+          {activeTab === 'drafts' && (canUpload || canManageBank) && (
+            <DraftsSection meta={meta} canManageBank={canManageBank} onChanged={refreshMeta} />
+          )}
+          {activeTab === 'tests' && (canCreateTests || canViewTestResults) && (
+            <PublishedTestsSection
+              meta={meta}
+              canCreateTests={canCreateTests}
+              canViewTestResults={canViewTestResults}
+            />
+          )}
+          {activeTab === 'categories' && canManageBank && <CategoriesSection onChanged={refreshMeta} />}
+          {activeTab === 'bank' && canManageBank && <QuestionBankSection meta={meta} onChanged={refreshMeta} />}
           {activeTab === 'analytics' && canViewData && <AnalyticsSection />}
           {activeTab === 'team' && canCreateAdmin && <TeamSection currentAdminId={admin.id} />}
         </div>
       </div>
     </>
+  );
+}
+
+/* ============================================================================
+ * REUSABLE DROPDOWN + CUSTOM NEW INPUT (Works cleanly on mobile & desktop!)
+ * ========================================================================== */
+function CategorySelect({ label, value, onChange, options, fallback }) {
+  const names = [...new Set([fallback, ...options.map((o) => o.name)].filter(Boolean))];
+  const isCustom = value && !names.includes(value);
+  const [typingNew, setTypingNew] = useState(isCustom);
+
+  return (
+    <div>
+      {label && <label className="block text-xs font-bold uppercase text-slate-500 mb-1">{label}</label>}
+      {!typingNew ? (
+        <select
+          value={names.includes(value) ? value : '__NEW__'}
+          onChange={(e) => {
+            if (e.target.value === '__NEW__') {
+              setTypingNew(true);
+              onChange('');
+            } else {
+              onChange(e.target.value);
+            }
+          }}
+          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
+        >
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+          <option value="__NEW__">+ Type New {label || 'Item'}...</option>
+        </select>
+      ) : (
+        <div className="flex gap-2">
+          <input
+            autoFocus
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={`Enter new ${label?.toLowerCase() || 'name'}...`}
+            className="flex-1 min-w-0 rounded-xl border border-indigo-400 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setTypingNew(false);
+              onChange(names[0] || fallback);
+            }}
+            className="shrink-0 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300"
+          >
+            List
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -289,17 +369,62 @@ function emptyMcqCard() {
   };
 }
 
-function ManualCreatorSection({ meta, onSaved }) {
-  const [step, setStep] = useState(1); // 1: Choose categories & tags -> 2: Create MCQs 1, 2, 3...
-  const [book, setBook] = useState(meta.books[0]?.name || 'General Book');
-  const [unit, setUnit] = useState(meta.units[0]?.name || 'General Unit');
-  const [chapter, setChapter] = useState(meta.chapters[0]?.name || 'Chapter 1: General');
-  const [topic, setTopic] = useState(meta.topics[0]?.name || 'General');
-  const [tags, setTags] = useState(['General']);
+const MANUAL_DRAFT_STORAGE_KEY = 'quizspark_manual_draft_v1';
 
-  const [cards, setCards] = useState([emptyMcqCard()]);
+function loadSavedManualDraft(meta) {
+  try {
+    const raw = localStorage.getItem(MANUAL_DRAFT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.cards) && parsed.cards.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    step: 1,
+    book: meta.books[0]?.name || 'General Book',
+    unit: meta.units[0]?.name || 'General Unit',
+    chapter: meta.chapters[0]?.name || 'Chapter 1: General',
+    topic: meta.topics[0]?.name || 'General',
+    tags: ['General'],
+    cards: [emptyMcqCard()],
+  };
+}
+
+function ManualCreatorSection({ meta, canManageBank, onSaved }) {
+  const initial = useMemo(() => loadSavedManualDraft(meta), []);
+  const [step, setStep] = useState(initial.step || 1);
+  const [book, setBook] = useState(initial.book);
+  const [unit, setUnit] = useState(initial.unit);
+  const [chapter, setChapter] = useState(initial.chapter);
+  const [topic, setTopic] = useState(initial.topic);
+  const [tags, setTags] = useState(initial.tags?.length ? initial.tags : ['General']);
+
+  const [cards, setCards] = useState(initial.cards);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        MANUAL_DRAFT_STORAGE_KEY,
+        JSON.stringify({ step, book, unit, chapter, topic, tags, cards, updatedAt: Date.now() })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [step, book, unit, chapter, topic, tags, cards]);
+
+  function clearLocalDraft() {
+    if (!window.confirm('Clear your unsaved in-progress MCQs?')) return;
+    localStorage.removeItem(MANUAL_DRAFT_STORAGE_KEY);
+    setCards([emptyMcqCard()]);
+    setStep(1);
+    setMsg({ type: '', text: '' });
+  }
 
   function toggleTag(t) {
     setTags((prev) =>
@@ -311,8 +436,7 @@ function ManualCreatorSection({ meta, onSaved }) {
     setCards((prev) => prev.map((c, i) => (i === idx ? { ...c, [field]: val } : c)));
   }
 
-  async function handleSaveAll(e) {
-    e.preventDefault();
+  async function handleSaveAll(targetStatus = 'published') {
     setMsg({ type: '', text: '' });
     setSaving(true);
     try {
@@ -330,8 +454,15 @@ function ManualCreatorSection({ meta, onSaved }) {
         correct_option: c.correct_option,
         explanation: c.explanation,
       }));
-      const res = await api.bulkSaveMcqs(payload);
-      setMsg({ type: 'success', text: `Saved ${res.inserted} MCQ(s) into "${chapter}"!` });
+      const res = await api.bulkSaveMcqs(payload, targetStatus);
+      localStorage.removeItem(MANUAL_DRAFT_STORAGE_KEY);
+      setMsg({
+        type: 'success',
+        text:
+          targetStatus === 'draft'
+            ? `Saved ${res.inserted} MCQ(s) to Drafts!`
+            : `Published ${res.inserted} MCQ(s) into "${chapter}"!`,
+      });
       setCards([emptyMcqCard()]);
       onSaved?.();
     } catch (err) {
@@ -357,46 +488,10 @@ function ManualCreatorSection({ meta, onSaved }) {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Book</label>
-            <input
-              list="man-books"
-              value={book}
-              onChange={(e) => setBook(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-            />
-            <datalist id="man-books">{meta.books.map((b) => <option key={b.name} value={b.name} />)}</datalist>
-          </div>
-          <div>
-            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Unit</label>
-            <input
-              list="man-units"
-              value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-            />
-            <datalist id="man-units">{meta.units.map((u) => <option key={u.name} value={u.name} />)}</datalist>
-          </div>
-          <div>
-            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Chapter</label>
-            <input
-              list="man-chapters"
-              value={chapter}
-              onChange={(e) => setChapter(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-            />
-            <datalist id="man-chapters">{meta.chapters.map((c) => <option key={c.name} value={c.name} />)}</datalist>
-          </div>
-          <div>
-            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Topic</label>
-            <input
-              list="man-topics"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-            />
-            <datalist id="man-topics">{meta.topics.map((t) => <option key={t.name} value={t.name} />)}</datalist>
-          </div>
+          <CategorySelect label="Book" value={book} onChange={setBook} options={meta.books} fallback="General Book" />
+          <CategorySelect label="Unit" value={unit} onChange={setUnit} options={meta.units} fallback="General Unit" />
+          <CategorySelect label="Chapter" value={chapter} onChange={setChapter} options={meta.chapters} fallback="Chapter 1: General" />
+          <CategorySelect label="Topic" value={topic} onChange={setTopic} options={meta.topics} fallback="General" />
         </div>
 
         <div>
@@ -433,30 +528,50 @@ function ManualCreatorSection({ meta, onSaved }) {
   }
 
   return (
-    <form onSubmit={handleSaveAll} className="space-y-4">
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        handleSaveAll(canManageBank ? 'published' : 'draft');
+      }}
+      className="space-y-4"
+    >
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <button
-            type="button"
-            onClick={() => setStep(1)}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline mb-1"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Change Book / Chapter / Tags
-          </button>
+          <div className="flex items-center gap-2 flex-wrap mb-1">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Change Book / Chapter / Tags
+            </button>
+            <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-bold">
+              Auto-saved locally
+            </span>
+          </div>
           <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
             {book} · {unit} · {chapter} ({topic})
           </div>
           <div className="text-[11px] text-slate-500">Tags: {tags.join(', ')}</div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCards((prev) => [...prev, emptyMcqCard()])}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition"
-        >
-          <Plus className="w-4 h-4 shrink-0" />
-          Add MCQ #{cards.length + 1}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={clearLocalDraft}
+            className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-500 hover:text-rose-600 transition"
+          >
+            Clear
+          </button>
+          <button
+            type="button"
+            onClick={() => setCards((prev) => [...prev, emptyMcqCard()])}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 transition"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            Add MCQ #{cards.length + 1}
+          </button>
+        </div>
       </div>
 
       {msg.text && (
@@ -544,14 +659,28 @@ function ManualCreatorSection({ meta, onSaved }) {
           Add Another MCQ
         </button>
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold px-6 py-2.5 text-sm shadow-sm transition"
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          {saving ? 'Saving...' : `Save All (${cards.length} MCQ${cards.length > 1 ? 's' : ''})`}
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleSaveAll('draft')}
+            className="inline-flex items-center gap-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 disabled:opacity-60 font-semibold px-4 py-2.5 text-sm transition"
+          >
+            <Save className="w-4 h-4 shrink-0" />
+            {saving ? 'Saving...' : `Save as Draft (${cards.length})`}
+          </button>
+
+          {canManageBank && (
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold px-6 py-2.5 text-sm shadow-sm transition"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              {saving ? 'Publishing...' : `Save & Publish (${cards.length})`}
+            </button>
+          )}
+        </div>
       </div>
     </form>
   );
@@ -560,7 +689,7 @@ function ManualCreatorSection({ meta, onSaved }) {
 /* ============================================================================
  * 2. BULK IMPORT (Separate Process: Regex / PDF / Images -> Verification Queue)
  * ========================================================================== */
-function BulkImportSection({ meta, onSaved }) {
+function BulkImportSection({ meta, canManageBank, onSaved }) {
   const [sourceMode, setSourceMode] = useState('text');
   const [defaultBook, setDefaultBook] = useState('General Book');
   const [defaultUnit, setDefaultUnit] = useState('General Unit');
@@ -670,15 +799,18 @@ function BulkImportSection({ meta, onSaved }) {
     );
   }
 
-  async function handleSaveVerified() {
+  async function handleSaveVerified(targetStatus = 'published') {
     if (queue.length === 0) return;
     setSaving(true);
     setMessage({ type: '', text: '' });
     try {
-      const res = await api.bulkSaveMcqs(queue);
+      const res = await api.bulkSaveMcqs(queue, targetStatus);
       setMessage({
         type: 'success',
-        text: `Verified and saved ${res.inserted} MCQs into PostgreSQL!`,
+        text:
+          targetStatus === 'draft'
+            ? `Saved ${res.inserted} MCQs to Drafts for review!`
+            : `Verified and published ${res.inserted} MCQs into Question Bank!`,
       });
       setQueue([]);
       setRawText('');
@@ -701,41 +833,10 @@ function BulkImportSection({ meta, onSaved }) {
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <input
-            list="bulk-books"
-            value={defaultBook}
-            onChange={(e) => setDefaultBook(e.target.value)}
-            placeholder="Book Name"
-            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-          />
-          <datalist id="bulk-books">{meta.books.map((b) => <option key={b.name} value={b.name} />)}</datalist>
-
-          <input
-            list="bulk-units"
-            value={defaultUnit}
-            onChange={(e) => setDefaultUnit(e.target.value)}
-            placeholder="Unit Name"
-            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-          />
-          <datalist id="bulk-units">{meta.units.map((u) => <option key={u.name} value={u.name} />)}</datalist>
-
-          <input
-            list="bulk-chapters"
-            value={defaultChapter}
-            onChange={(e) => setDefaultChapter(e.target.value)}
-            placeholder="Chapter Name"
-            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-          />
-          <datalist id="bulk-chapters">{meta.chapters.map((c) => <option key={c.name} value={c.name} />)}</datalist>
-
-          <input
-            list="bulk-topics"
-            value={defaultTopic}
-            onChange={(e) => setDefaultTopic(e.target.value)}
-            placeholder="Topic Name"
-            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-          />
-          <datalist id="bulk-topics">{meta.topics.map((t) => <option key={t.name} value={t.name} />)}</datalist>
+          <CategorySelect label="Book" value={defaultBook} onChange={setDefaultBook} options={meta.books} fallback="General Book" />
+          <CategorySelect label="Unit" value={defaultUnit} onChange={setDefaultUnit} options={meta.units} fallback="General Unit" />
+          <CategorySelect label="Chapter" value={defaultChapter} onChange={setDefaultChapter} options={meta.chapters} fallback="Chapter 1: General" />
+          <CategorySelect label="Topic" value={defaultTopic} onChange={setDefaultTopic} options={meta.topics} fallback="General" />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -886,12 +987,23 @@ function BulkImportSection({ meta, onSaved }) {
               <button
                 type="button"
                 disabled={saving}
-                onClick={handleSaveVerified}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold px-4 py-2 text-xs sm:text-sm"
+                onClick={() => handleSaveVerified('draft')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 disabled:opacity-60 font-semibold px-3.5 py-2 text-xs sm:text-sm"
               >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                {saving ? 'Saving...' : `Approve & Save All (${queue.length})`}
+                <Save className="w-4 h-4 shrink-0" />
+                {saving ? 'Saving...' : `Save as Drafts (${queue.length})`}
               </button>
+              {canManageBank && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSaveVerified('published')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold px-4 py-2 text-xs sm:text-sm"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  {saving ? 'Publishing...' : `Approve & Publish All (${queue.length})`}
+                </button>
+              )}
             </div>
           </div>
 
@@ -1078,21 +1190,36 @@ function CategoriesSection({ onChanged }) {
 }
 
 /* ============================================================================
- * 4. QUESTION BANK MANAGER (WITH FULL EDIT MODAL!)
+ * 3B. DRAFTS MANAGER (Review, Edit, Publish Individual/All, or Delete Drafts)
  * ========================================================================== */
-function QuestionBankSection({ meta, onChanged }) {
+function DraftsSection({ meta, canManageBank, onChanged }) {
   const [search, setSearch] = useState('');
+  const [book, setBook] = useState('ALL');
+  const [unit, setUnit] = useState('ALL');
   const [chapter, setChapter] = useState('ALL');
+  const [topic, setTopic] = useState('ALL');
+  const [tag, setTag] = useState('ALL');
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ total: 0, mcqs: [] });
   const [loading, setLoading] = useState(true);
   const [editingMcq, setEditingMcq] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   async function load() {
     setLoading(true);
     try {
-      const res = await api.manageMcqs({ search, chapter, page, page_size: 20 });
+      const res = await api.manageMcqs({
+        status: 'draft',
+        search,
+        book,
+        unit,
+        chapter,
+        unit_topic: topic,
+        tag,
+        page,
+        page_size: 20,
+      });
       setData(res);
     } finally {
       setLoading(false);
@@ -1102,7 +1229,369 @@ function QuestionBankSection({ meta, onChanged }) {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapter, page]);
+  }, [book, unit, chapter, topic, tag, page]);
+
+  async function handlePublishOne(id) {
+    setPublishing(true);
+    try {
+      await api.publishDrafts({ ids: [id] });
+      await load();
+      onChanged?.();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function handlePublishAll() {
+    if (!window.confirm(`Publish all ${data.total} draft MCQ(s) to the live Question Bank?`)) return;
+    setPublishing(true);
+    try {
+      await api.publishDrafts({ all: true });
+      await load();
+      onChanged?.();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function handleDelete(id) {
+    if (!window.confirm('Delete this draft MCQ permanently?')) return;
+    await api.deleteMcq(id);
+    load();
+  }
+
+  async function handleSaveEdit(e, publishNow = false) {
+    e.preventDefault();
+    if (!editingMcq) return;
+    setSavingEdit(true);
+    try {
+      await api.updateMcq(editingMcq.id, {
+        ...editingMcq,
+        status: publishNow ? 'published' : 'draft',
+      });
+      setEditingMcq(null);
+      await load();
+      if (publishNow) onChanged?.();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function toggleEditTag(t) {
+    setEditingMcq((prev) => {
+      const curr = prev.tags || [];
+      const next = curr.includes(t) ? (curr.length > 1 ? curr.filter((x) => x !== t) : curr) : [...curr, t];
+      return { ...prev, tags: next };
+    });
+  }
+
+  return (
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            Saved Drafts ({data.total.toLocaleString()})
+          </h2>
+          <p className="text-xs text-slate-500">
+            Draft MCQs stay hidden from students until published to the Question Bank.
+          </p>
+        </div>
+        {canManageBank && data.total > 0 && (
+          <button
+            type="button"
+            disabled={publishing}
+            onClick={handlePublishAll}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-4 py-2 text-xs sm:text-sm font-semibold transition"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {publishing ? 'Publishing...' : `Publish All (${data.total})`}
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-stretch gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setPage(1);
+                load();
+              }
+            }}
+            placeholder="Search draft MCQs..."
+            className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-3 text-sm"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setPage(1);
+            load();
+          }}
+          className="h-10 shrink-0 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 text-sm font-semibold transition"
+        >
+          Search
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <select value={book} onChange={(e) => { setBook(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+          <option value="ALL">All Books</option>
+          {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+        </select>
+        <select value={unit} onChange={(e) => { setUnit(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+          <option value="ALL">All Units</option>
+          {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
+        </select>
+        <select value={chapter} onChange={(e) => { setChapter(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+          <option value="ALL">All Chapters</option>
+          {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+        </select>
+        <select value={topic} onChange={(e) => { setTopic(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+          <option value="ALL">All Topics</option>
+          {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+        </select>
+        <select value={tag} onChange={(e) => { setTag(e.target.value); setPage(1); }} className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+          <option value="ALL">All Tags</option>
+          {meta.tags.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </div>
+
+      {loading ? (
+        <div className="py-8 text-center text-slate-500">Loading drafts...</div>
+      ) : data.mcqs.length === 0 ? (
+        <div className="py-10 text-center text-sm text-slate-500">
+          No draft MCQs right now. Use &ldquo;Save as Draft&rdquo; when creating or importing MCQs.
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {data.mcqs.map((m) => (
+            <div
+              key={m.id}
+              className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/30 dark:bg-amber-950/10 p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  <span className="rounded-full bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 text-[10px] font-bold">
+                    DRAFT
+                  </span>
+                  <span>
+                    #{m.id} · {m.book} · {m.unit} · {m.chapter} · Ans: {m.correct_option}
+                  </span>
+                </div>
+                <p className="text-sm font-medium text-slate-900 dark:text-white mt-1">
+                  {m.question_text}
+                </p>
+                <div className="text-xs text-slate-500 mt-1">
+                  Topic: {m.unit_topic} · Tags: {(m.tags || []).join(', ')}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {canManageBank && (
+                  <button
+                    type="button"
+                    disabled={publishing}
+                    onClick={() => handlePublishOne(m.id)}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    Publish
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditingMcq({ ...m })}
+                  className="p-2 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+                  title="Edit Draft"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(m.id)}
+                  className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                  title="Delete Draft"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between pt-2">
+        <button
+          type="button"
+          disabled={page <= 1}
+          onClick={() => setPage((p) => p - 1)}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
+        >
+          Previous
+        </button>
+        <span className="text-xs font-semibold text-slate-500">Page {page}</span>
+        <button
+          type="button"
+          disabled={page * 20 >= data.total}
+          onClick={() => setPage((p) => p + 1)}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-1.5 text-xs font-semibold disabled:opacity-40"
+        >
+          Next
+        </button>
+      </div>
+
+      {editingMcq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+          <form
+            onSubmit={(e) => handleSaveEdit(e, false)}
+            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Edit Draft #{editingMcq.id}</h3>
+              <button type="button" onClick={() => setEditingMcq(null)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input value={editingMcq.book || ''} onChange={(e) => setEditingMcq({ ...editingMcq, book: e.target.value })} placeholder="Book" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm" />
+              <input value={editingMcq.unit || ''} onChange={(e) => setEditingMcq({ ...editingMcq, unit: e.target.value })} placeholder="Unit" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm" />
+              <input value={editingMcq.chapter || ''} onChange={(e) => setEditingMcq({ ...editingMcq, chapter: e.target.value })} placeholder="Chapter" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm" />
+              <input value={editingMcq.unit_topic || ''} onChange={(e) => setEditingMcq({ ...editingMcq, unit_topic: e.target.value })} placeholder="Topic" className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm" />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {meta.tags.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => toggleEditTag(t)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold border ${
+                    (editingMcq.tags || []).includes(t)
+                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {(editingMcq.tags || []).includes(t) ? '✓ ' : ''}
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              required
+              rows={2}
+              value={editingMcq.question_text}
+              onChange={(e) => setEditingMcq({ ...editingMcq, question_text: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {['a', 'b', 'c', 'd'].map((l) => (
+                <input
+                  key={l}
+                  required
+                  value={editingMcq[`option_${l}`]}
+                  onChange={(e) => setEditingMcq({ ...editingMcq, [`option_${l}`]: e.target.value })}
+                  placeholder={`Option ${l.toUpperCase()}`}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              ))}
+            </div>
+
+            <select
+              value={editingMcq.correct_option}
+              onChange={(e) => setEditingMcq({ ...editingMcq, correct_option: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm font-bold"
+            >
+              <option value="A">Correct Answer: A</option>
+              <option value="B">Correct Answer: B</option>
+              <option value="C">Correct Answer: C</option>
+              <option value="D">Correct Answer: D</option>
+            </select>
+
+            <textarea
+              rows={3}
+              value={editingMcq.explanation || ''}
+              onChange={(e) => setEditingMcq({ ...editingMcq, explanation: e.target.value })}
+              placeholder="Explanation"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
+            />
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+              <button type="button" onClick={() => setEditingMcq(null)} className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-sm font-semibold">
+                Cancel
+              </button>
+              <button type="submit" disabled={savingEdit} className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 px-4 py-2 text-sm font-semibold">
+                <Save className="w-4 h-4 shrink-0" />
+                Save Draft
+              </button>
+              {canManageBank && (
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={(e) => handleSaveEdit(e, true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 text-sm font-semibold"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  Save &amp; Publish
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 4. QUESTION BANK MANAGER (WITH FULL EDIT MODAL!)
+ * ========================================================================== */
+function QuestionBankSection({ meta, onChanged }) {
+  const [search, setSearch] = useState('');
+  const [book, setBook] = useState('ALL');
+  const [unit, setUnit] = useState('ALL');
+  const [chapter, setChapter] = useState('ALL');
+  const [topic, setTopic] = useState('ALL');
+  const [tag, setTag] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState({ total: 0, mcqs: [] });
+  const [loading, setLoading] = useState(true);
+  const [editingMcq, setEditingMcq] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await api.manageMcqs({
+        search,
+        book,
+        unit,
+        chapter,
+        unit_topic: topic,
+        tag,
+        page,
+        page_size: 20,
+      });
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book, unit, chapter, topic, tag, page]);
 
   async function handleDelete(id) {
     if (!window.confirm('Delete this MCQ permanently?')) return;
@@ -1135,43 +1624,108 @@ function QuestionBankSection({ meta, onChanged }) {
     });
   }
 
+  function resetFilters() {
+    setSearch('');
+    setBook('ALL');
+    setUnit('ALL');
+    setChapter('ALL');
+    setTopic('ALL');
+    setTag('ALL');
+    setPage(1);
+  }
+
+  const hasFilters = search || book !== 'ALL' || unit !== 'ALL' || chapter !== 'ALL' || topic !== 'ALL' || tag !== 'ALL';
+
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+      {/* Unified Search Bar */}
+      <div className="flex items-stretch gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && load()}
-            placeholder="Search question, book, unit, chapter, or topic..."
-            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-4 py-2 text-sm"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setPage(1);
+                load();
+              }
+            }}
+            placeholder="Search question text or keyword..."
+            className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-3 text-sm"
           />
         </div>
-        <select
-          value={chapter}
-          onChange={(e) => {
-            setChapter(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
-        >
-          <option value="ALL">All Chapters</option>
-          {meta.chapters.map((c) => (
-            <option key={c.name} value={c.name}>{c.name}</option>
-          ))}
-        </select>
         <button
           type="button"
           onClick={() => {
             setPage(1);
             load();
           }}
-          className="rounded-xl bg-indigo-600 text-white px-4 py-2 text-sm font-semibold"
+          className="h-10 shrink-0 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 text-sm font-semibold transition"
         >
           Search
         </button>
       </div>
+
+      {/* Sophisticated Book / Unit / Chapter / Topic / Tag Filters */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <select
+          value={book}
+          onChange={(e) => { setBook(e.target.value); setPage(1); }}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+        >
+          <option value="ALL">All Books</option>
+          {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+        </select>
+
+        <select
+          value={unit}
+          onChange={(e) => { setUnit(e.target.value); setPage(1); }}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+        >
+          <option value="ALL">All Units</option>
+          {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
+        </select>
+
+        <select
+          value={chapter}
+          onChange={(e) => { setChapter(e.target.value); setPage(1); }}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+        >
+          <option value="ALL">All Chapters</option>
+          {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+        </select>
+
+        <select
+          value={topic}
+          onChange={(e) => { setTopic(e.target.value); setPage(1); }}
+          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+        >
+          <option value="ALL">All Topics</option>
+          {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+        </select>
+
+        <select
+          value={tag}
+          onChange={(e) => { setTag(e.target.value); setPage(1); }}
+          className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+        >
+          <option value="ALL">All Tags</option>
+          {meta.tags.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </div>
+
+      {hasFilters && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+          >
+            Clear all filters
+          </button>
+        </div>
+      )}
 
       <div className="text-xs font-semibold text-slate-500">
         Showing {data.mcqs.length} of {data.total.toLocaleString()} MCQs
@@ -1409,54 +1963,60 @@ function AnalyticsSection() {
       </div>
 
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        {/* Search, Sort, Gender Filter & Export */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
-          <div className="lg:col-span-5 flex gap-2">
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && load(search)}
-              placeholder="Search learner by name..."
-              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
-            />
+        {/* Cleanly Aligned Search & Filter Controls */}
+        <div className="space-y-2.5">
+          <div className="flex items-stretch gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && load(search)}
+                placeholder="Search learner by name..."
+                className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-3 text-sm"
+              />
+            </div>
             <button
               type="button"
               onClick={() => load(search)}
-              className="rounded-xl bg-indigo-600 text-white px-3.5 py-2 text-sm font-semibold shrink-0"
+              className="h-10 shrink-0 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 text-sm font-semibold transition"
             >
               Search
             </button>
           </div>
 
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="lg:col-span-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm font-medium"
-          >
-            <option value="recent">Sort: Recently Active</option>
-            <option value="accuracy">Sort: Highest Accuracy</option>
-            <option value="attempted">Sort: Most Attempted</option>
-            <option value="streak">Sort: Best Streak</option>
-          </select>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="col-span-2 sm:col-span-1 h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-medium"
+            >
+              <option value="recent">Sort: Recently Active</option>
+              <option value="accuracy">Sort: Highest Accuracy</option>
+              <option value="attempted">Sort: Most Attempted</option>
+              <option value="streak">Sort: Best Streak</option>
+            </select>
 
-          <select
-            value={genderFilter}
-            onChange={(e) => setGenderFilter(e.target.value)}
-            className="lg:col-span-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm font-medium"
-          >
-            <option value="ALL">All Genders</option>
-            <option value="Male">Male</option>
-            <option value="Female">Female</option>
-            <option value="Other">Other</option>
-          </select>
+            <select
+              value={genderFilter}
+              onChange={(e) => setGenderFilter(e.target.value)}
+              className="h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-medium"
+            >
+              <option value="ALL">All Genders</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+            </select>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="lg:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Download className="w-4 h-4 shrink-0" /> CSV
-          </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="h-10 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>Export CSV</span>
+            </button>
+          </div>
         </div>
 
         {/* Mobile Card View (< 768px) */}
@@ -1619,7 +2179,14 @@ function TeamSection({ currentAdminId }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [perms, setPerms] = useState({ can_upload: true, can_view_data: true, can_create_admin: false });
+  const [perms, setPerms] = useState({
+    can_upload: true,
+    can_manage_bank: false,
+    can_create_tests: false,
+    can_view_test_results: true,
+    can_view_data: true,
+    can_create_admin: false,
+  });
   const [msg, setMsg] = useState('');
 
   async function load() {
@@ -1649,6 +2216,9 @@ function TeamSection({ currentAdminId }) {
   async function togglePerm(a, field) {
     await api.updateAdminPermissions(a.id, {
       can_upload: field === 'can_upload' ? !a.can_upload : a.can_upload,
+      can_manage_bank: field === 'can_manage_bank' ? !a.can_manage_bank : a.can_manage_bank,
+      can_create_tests: field === 'can_create_tests' ? !a.can_create_tests : a.can_create_tests,
+      can_view_test_results: field === 'can_view_test_results' ? !a.can_view_test_results : a.can_view_test_results,
       can_view_data: field === 'can_view_data' ? !a.can_view_data : a.can_view_data,
       can_create_admin: field === 'can_create_admin' ? !a.can_create_admin : a.can_create_admin,
     });
@@ -1691,8 +2261,11 @@ function TeamSection({ currentAdminId }) {
         <div className="space-y-2 pt-1">
           <div className="text-xs font-bold uppercase text-slate-500">Permissions</div>
           {[
-            ['can_upload', 'Create, Upload & Edit MCQs'],
-            ['can_view_data', 'View Learner Data & Progress'],
+            ['can_upload', 'Create & Draft MCQs / Bulk Import'],
+            ['can_manage_bank', 'Publish Drafts, Edit Question Bank & Tags'],
+            ['can_create_tests', 'Create, Pause & Delete Published Tests'],
+            ['can_view_test_results', 'View Test Scores & Student Answers'],
+            ['can_view_data', 'View Learner Data & Export CSV'],
             ['can_create_admin', 'Create & Manage New Admins'],
           ].map(([key, label]) => (
             <label key={key} className="flex items-center gap-2.5 text-sm cursor-pointer">
@@ -1749,9 +2322,12 @@ function TeamSection({ currentAdminId }) {
 
               <div className="flex flex-wrap gap-2">
                 {[
-                  ['can_upload', 'Upload & Edit MCQs'],
-                  ['can_view_data', 'View Data'],
-                  ['can_create_admin', 'Create Admins'],
+                  ['can_upload', 'Create/Draft MCQs'],
+                  ['can_manage_bank', 'Manage Bank'],
+                  ['can_create_tests', 'Make Tests'],
+                  ['can_view_test_results', 'Test Results'],
+                  ['can_view_data', 'Learner Data'],
+                  ['can_create_admin', 'Admins'],
                 ].map(([field, label]) => (
                   <button
                     key={field}
@@ -1773,6 +2349,364 @@ function TeamSection({ currentAdminId }) {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+
+/* ============================================================================
+ * 7. PUBLISHED TESTS & PER-LEARNER QUESTION-BY-QUESTION RESULTS
+ * ========================================================================== */
+function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
+  const [tests, setTests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [book, setBook] = useState('ALL');
+  const [unit, setUnit] = useState('ALL');
+  const [chapter, setChapter] = useState('ALL');
+  const [topic, setTopic] = useState('ALL');
+  const [tags, setTags] = useState([]);
+  const [count, setCount] = useState('20');
+  const [timeLimitMin, setTimeLimitMin] = useState('30');
+  const [creating, setCreating] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  // Results modal state
+  const [resultsModal, setResultsModal] = useState(null); // { test, results }
+  const [selectedAttempt, setSelectedAttempt] = useState(null); // { learner_name, answers: [] }
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await api.getAdminPublishedTests();
+      setTests(res.tests || []);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  function toggleTag(t) {
+    setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  }
+
+  async function handleCreate(e) {
+    e.preventDefault();
+    setMsg('');
+    setCreating(true);
+    try {
+      await api.createPublishedTest({
+        title,
+        description,
+        book,
+        unit,
+        chapter,
+        unit_topic: topic,
+        tags,
+        count: count === 'ALL' ? 'ALL' : Number(count) || 20,
+        time_limit_min: Number(timeLimitMin) || 0,
+      });
+      setTitle('');
+      setDescription('');
+      setMsg('Test published! Students now see a notification banner on their Home screen.');
+      load();
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function openResults(test) {
+    const res = await api.getPublishedTestResults(test.id);
+    setResultsModal(res);
+    setSelectedAttempt(null);
+  }
+
+  async function openAttemptAnswers(attempt) {
+    const res = await api.getAdminSessionAnswers(attempt.session_id);
+    setSelectedAttempt({ ...attempt, answers: res.answers || [] });
+  }
+
+  return (
+    <div className="space-y-5">
+      {canCreateTests && (
+        <form
+          onSubmit={handleCreate}
+          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+        >
+          <div>
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <Bell className="w-5 h-5 text-amber-500 shrink-0" />
+              Publish a New Test (Notifies All Students)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Creates a fixed set of MCQs so every student takes the exact same test and you can inspect every answer.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Test Title (e.g., Weekly Physics Quiz #1)"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+            />
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Short instructions (optional)"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <select value={book} onChange={(e) => setBook(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+              <option value="ALL">All Books</option>
+              {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+            </select>
+            <select value={unit} onChange={(e) => setUnit(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+              <option value="ALL">All Units</option>
+              {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
+            </select>
+            <select value={chapter} onChange={(e) => setChapter(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+              <option value="ALL">All Chapters</option>
+              {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            </select>
+            <select value={topic} onChange={(e) => setTopic(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+              <option value="ALL">All Topics</option>
+              {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {meta.tags.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => toggleTag(t)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold border ${
+                  tags.includes(t)
+                    ? 'border-indigo-600 bg-indigo-600 text-white'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {tags.includes(t) ? '✓ ' : ''}
+                {t}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Questions Count</label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={count}
+                onChange={(e) => setCount(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Time Limit (Minutes, 0 = Untimed)</label>
+              <input
+                type="number"
+                min={0}
+                max={300}
+                value={timeLimitMin}
+                onChange={(e) => setTimeLimitMin(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          {msg && <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{msg}</p>}
+
+          <button
+            type="submit"
+            disabled={creating}
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold px-5 py-2.5 text-sm transition"
+          >
+            <Bell className="w-4 h-4 shrink-0" />
+            {creating ? 'Publishing...' : 'Publish Test Now'}
+          </button>
+        </form>
+      )}
+
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+        <h2 className="text-base font-bold">Published Tests ({tests.length})</h2>
+        {loading ? (
+          <p className="text-sm text-slate-500">Loading tests...</p>
+        ) : tests.length === 0 ? (
+          <p className="text-sm text-slate-500">No published tests yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {tests.map((t) => (
+              <div
+                key={t.id}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-sm text-slate-900 dark:text-white">{t.title}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        t.is_active
+                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {t.is_active ? 'Active' : 'Paused'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {t.question_count} MCQs · {t.time_limit_min > 0 ? `${t.time_limit_min} min` : 'Untimed'} ·{' '}
+                    {t.attempts_count} attempts (Avg {t.avg_accuracy}%)
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canViewTestResults && (
+                    <button
+                      type="button"
+                      onClick={() => openResults(t)}
+                      className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 text-xs font-semibold"
+                    >
+                      View Results ({t.attempts_count})
+                    </button>
+                  )}
+                  {canCreateTests && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.togglePublishedTest(t.id, !t.is_active);
+                          load();
+                        }}
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold"
+                      >
+                        {t.is_active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (window.confirm(`Delete "${t.title}"?`)) {
+                            await api.deletePublishedTest(t.id);
+                            load();
+                          }
+                        }}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Results & Question-by-Question Inspector Modal */}
+      {resultsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[88vh] overflow-y-auto space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold">{resultsModal.test.title} — Results</h3>
+                <p className="text-xs text-slate-500">
+                  {resultsModal.results.length} submission(s) · Tap any student to inspect every right &amp; wrong answer
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setResultsModal(null);
+                  setSelectedAttempt(null);
+                }}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {selectedAttempt ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAttempt(null)}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Back to all students
+                  </button>
+                  <span className="text-xs font-bold">
+                    {selectedAttempt.learner_name}: {selectedAttempt.correct_count}/{selectedAttempt.total_questions} ({selectedAttempt.accuracy}%)
+                  </span>
+                </div>
+
+                {selectedAttempt.answers.map((a, idx) => (
+                  <div
+                    key={a.id}
+                    className={`rounded-xl border p-3.5 space-y-1.5 ${
+                      a.is_correct
+                        ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20'
+                        : 'border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-500">Q{idx + 1} · {a.chapter}</span>
+                      {a.is_correct ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Correct ({a.selected_option})
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 dark:text-rose-400">
+                          <XCircle className="w-3.5 h-3.5" /> Picked {a.selected_option} · Ans {a.correct_option}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-medium text-slate-900 dark:text-white">{a.question_text}</p>
+                  </div>
+                ))}
+              </div>
+            ) : resultsModal.results.length === 0 ? (
+              <p className="text-sm text-slate-500 py-6 text-center">No student submissions yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {resultsModal.results.map((r) => (
+                  <div
+                    key={r.session_id}
+                    onClick={() => openAttemptAnswers(r)}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-center justify-between gap-3 cursor-pointer hover:border-indigo-400 transition"
+                  >
+                    <div>
+                      <div className="font-bold text-sm text-slate-900 dark:text-white">{r.learner_name}</div>
+                      <div className="text-xs text-slate-500">
+                        Age {r.age} · {r.gender} · {new Date(r.completed_at).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-extrabold text-indigo-600 dark:text-indigo-400">
+                        {r.correct_count} / {r.total_questions} ({r.accuracy}%)
+                      </div>
+                      <div className="text-[11px] font-semibold text-indigo-500">Inspect Answers →</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
