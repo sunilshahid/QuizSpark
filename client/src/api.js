@@ -58,8 +58,10 @@ export const api = {
   // System Health / Version
   getHealth: () => request('/health'),
 
-  // Learners
+  // Learners & Recovery
   createLearner: (payload) => request('/learners', { method: 'POST', body: payload }),
+  loginLearner: (payload) => request('/learners/login', { method: 'POST', body: payload }),
+  submitSupportRequest: (payload) => request('/learners/requests', { method: 'POST', body: payload }),
   getCurrentLearner: () => request('/learners/me'),
   updateLearnerProfile: (payload) => request('/learners/me', { method: 'PATCH', body: payload }),
   getLearnerProgress: () => request('/learners/progress'),
@@ -117,9 +119,15 @@ export const api = {
   updateMcq: (id, payload) => request(`/mcqs/${id}`, { method: 'PUT', body: payload }),
   deleteMcq: (id) => request(`/mcqs/${id}`, { method: 'DELETE' }),
 
-  // Admin Analytics
+  // Admin Analytics, Learner Deletion & Support Requests
   getAdminAnalytics: (search = '') =>
     request(`/admin/analytics?search=${encodeURIComponent(search)}`),
   getAdminLearnerDetail: (id) => request(`/admin/learners/${id}`),
+  deleteAdminLearner: (id) => request(`/admin/learners/${id}`, { method: 'DELETE' }),
+  getAdminRequests: () => request('/admin/requests'),
+  resetLearnerPasswordFromRequest: (id, payload) =>
+    request(`/admin/requests/${id}/reset-password`, { method: 'POST', body: payload }),
+  resolveAdminRequest: (id, payload) =>
+    request(`/admin/requests/${id}`, { method: 'PATCH', body: payload }),
   exportLearnersCsv: () => request('/admin/export-learners', { rawResponse: true }),
 };

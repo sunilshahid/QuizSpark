@@ -288,6 +288,8 @@ async function initDb() {
       CREATE TABLE IF NOT EXISTS learners (
         id SERIAL PRIMARY KEY,
         name VARCHAR(120) NOT NULL,
+        username VARCHAR(60),
+        pin_hash TEXT,
         age INTEGER NOT NULL CHECK (age >= 5 AND age <= 120),
         gender VARCHAR(40) NOT NULL,
         session_token VARCHAR(120) UNIQUE NOT NULL,
@@ -295,6 +297,25 @@ async function initDb() {
         best_streak INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE learners ADD COLUMN IF NOT EXISTS username VARCHAR(60);
+      ALTER TABLE learners ADD COLUMN IF NOT EXISTS pin_hash TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_learners_username_lower
+        ON learners (LOWER(username))
+        WHERE username IS NOT NULL AND username <> '';
+
+      CREATE TABLE IF NOT EXISTS support_requests (
+        id SERIAL PRIMARY KEY,
+        learner_id INTEGER REFERENCES learners(id) ON DELETE CASCADE,
+        username VARCHAR(60) NOT NULL DEFAULT '',
+        request_type VARCHAR(40) NOT NULL DEFAULT 'password_reset' CHECK (request_type IN ('password_reset', 'other')),
+        message TEXT NOT NULL DEFAULT '',
+        status VARCHAR(30) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'resolved')),
+        admin_note TEXT NOT NULL DEFAULT '',
+        resolved_by INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        resolved_at TIMESTAMPTZ
       );
 
       CREATE TABLE IF NOT EXISTS mcqs (

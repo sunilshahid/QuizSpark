@@ -1,19 +1,38 @@
 const express = require('express');
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const { pool } = require('../db');
 
 const router = express.Router();
 
-// POST /api/learners (Create learner profile with ONLY Name, Age, Gender)
+function normalizeUsername(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function validateUsername(u) {
+  return /^[a-z0-9_.]{3,40}$/.test(u);
+}
+
+// POST /api/learners (Create learner profile with unique username + 4+ char password/PIN)
 router.post('/', async (req, res, next) => {
   try {
-    const { name, age, gender } = req.body || {};
+    const { name, username, password, age, gender } = req.body || {};
     const trimmedName = String(name || '').trim();
+    const cleanUsername = normalizeUsername(username);
+    const rawPassword = String(password || '');
     const numericAge = Number(age);
     const trimmedGender = String(gender || '').trim();
 
     if (!trimmedName || trimmedName.length < 2) {
       return res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+    }
+    if (!validateUsername(cleanUsername)) {
+      return res.status(400).json({
+        error: 'Username must be 3–40 characters using only letters, numbers, underscores, or dots.',
+      });
+    }
+    if (rawPassword.length < 4) {
+      return res.status(400).json({ error: 'Password / PIN must be at least 4 characters.' });
     }
     if (!Number.isInteger(numericAge) || numericAge < 5 || numericAge > 120) {
       return res.status(400).json({ error: 'Please enter a valid age between 5 and 120.' });
@@ -22,15 +41,107 @@ router.post('/', async (req, res, next) => {
       return res.status(400).json({ error: 'Please select your gender.' });
     }
 
+    const existing = await pool.query(
+      'SELECT id FROM learners WHERE LOWER(username) = $1 LIMIT 1',
+      [cleanUsername]
+    );
+    if (existing.rows.length > 0) {
+      return res.status(409).json({ error: 'That username is already taken. Please choose another one.' });
+    }
+
+    const pinHash = await bcrypt.hash(rawPassword, 10);
     const sessionToken = crypto.randomUUID();
     const { rows } = await pool.query(
-      `INSERT INTO learners (name, age, gender, session_token)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, name, age, gender, session_token, current_streak, best_streak, created_at`,
-      [trimmedName, numericAge, trimmedGender, sessionToken]
+      `INSERT INTO learners (name, username, pin_hash, age, gender, session_token)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, name, username, age, gender, session_token, current_streak, best_streak, created_at,
+                 (pin_hash IS NOT NULL) AS has_password`,
+      [trimmedName, cleanUsername, pinHash, numericAge, trimmedGender, sessionToken]
     );
 
     res.status(201).json({ learner: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/learners/login — Sign back in with username + password/PIN (recovers after clearing browser history)
+router.post('/login', async (req, res, next) => {
+  try {
+    const { username, password } = req.body || {};
+    const cleanUsername = normalizeUsername(username);
+    const rawPassword = String(password || '');
+
+    if (!cleanUsername || !rawPassword) {
+      return res.status(400).json({ error: 'Username and password / PIN are required.' });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT id, name, username, pin_hash, age, gender, session_token, current_streak, best_streak, created_at
+       FROM learners WHERE LOWER(username) = $1 LIMIT 1`,
+      [cleanUsername]
+    );
+
+    if (rows.length === 0 || !rows[0].pin_hash) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+
+    const valid = await bcrypt.compare(rawPassword, rows[0].pin_hash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+
+    await pool.query('UPDATE learners SET last_active_at = NOW() WHERE id = $1', [rows[0].id]);
+
+    const { pin_hash: _removed, ...safeLearner } = rows[0];
+    res.json({ learner: { ...safeLearner, has_password: true } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/learners/requests — Submit a password reset or general help request to Admin
+router.post('/requests', async (req, res, next) => {
+  try {
+    const { username = '', request_type = 'password_reset', message = '' } = req.body || {};
+    const cleanType = request_type === 'other' ? 'other' : 'password_reset';
+    const cleanUsername = normalizeUsername(username);
+    const cleanMsg = String(message || '').trim();
+
+    let learnerId = null;
+    if (cleanUsername) {
+      const lRes = await pool.query(
+        'SELECT id FROM learners WHERE LOWER(username) = $1 LIMIT 1',
+        [cleanUsername]
+      );
+      if (lRes.rows.length > 0) learnerId = lRes.rows[0].id;
+    }
+
+    if (cleanType === 'password_reset') {
+      if (!cleanUsername) {
+        return res.status(400).json({ error: 'Please enter your username to request a password reset.' });
+      }
+      if (!learnerId) {
+        return res.status(404).json({ error: 'No account found with that username.' });
+      }
+    } else if (!cleanMsg) {
+      return res.status(400).json({ error: 'Please write a short message describing your request.' });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO support_requests (learner_id, username, request_type, message)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, request_type, status, created_at`,
+      [learnerId, cleanUsername, cleanType, cleanMsg]
+    );
+
+    res.status(201).json({
+      request: rows[0],
+      info:
+        cleanType === 'password_reset'
+          ? 'Password reset request sent to Admin! Once reset, sign in with your new password.'
+          : 'Your request has been sent to the Admin.',
+    });
   } catch (err) {
     next(err);
   }
@@ -45,7 +156,8 @@ router.get('/me', async (req, res, next) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, name, age, gender, session_token, current_streak, best_streak, created_at
+      `SELECT id, name, username, age, gender, session_token, current_streak, best_streak, created_at,
+              (pin_hash IS NOT NULL) AS has_password
        FROM learners WHERE session_token = $1`,
       [String(token)]
     );
@@ -60,7 +172,7 @@ router.get('/me', async (req, res, next) => {
   }
 });
 
-// PATCH /api/learners/me (Update current learner's Name, Age, Gender in place)
+// PATCH /api/learners/me (Update current learner's Name, Username, Password/PIN, Age, Gender)
 router.patch('/me', async (req, res, next) => {
   try {
     const token = req.headers['x-learner-token'];
@@ -68,7 +180,16 @@ router.patch('/me', async (req, res, next) => {
       return res.status(401).json({ error: 'Learner session required.' });
     }
 
-    const { name, age, gender } = req.body || {};
+    const currentRes = await pool.query(
+      'SELECT id, username, pin_hash FROM learners WHERE session_token = $1',
+      [String(token)]
+    );
+    if (currentRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Learner profile not found.' });
+    }
+    const current = currentRes.rows[0];
+
+    const { name, username, password, age, gender } = req.body || {};
     const trimmedName = String(name || '').trim();
     const numericAge = Number(age);
     const trimmedGender = String(gender || '').trim();
@@ -83,17 +204,40 @@ router.patch('/me', async (req, res, next) => {
       return res.status(400).json({ error: 'Please select your gender.' });
     }
 
+    let nextUsername = current.username;
+    if (username !== undefined && String(username).trim() !== '') {
+      const cleanU = normalizeUsername(username);
+      if (!validateUsername(cleanU)) {
+        return res.status(400).json({
+          error: 'Username must be 3–40 characters using only letters, numbers, underscores, or dots.',
+        });
+      }
+      const dup = await pool.query(
+        'SELECT id FROM learners WHERE LOWER(username) = $1 AND id <> $2 LIMIT 1',
+        [cleanU, current.id]
+      );
+      if (dup.rows.length > 0) {
+        return res.status(409).json({ error: 'That username is already taken.' });
+      }
+      nextUsername = cleanU;
+    }
+
+    let nextPinHash = current.pin_hash;
+    if (password !== undefined && String(password) !== '') {
+      if (String(password).length < 4) {
+        return res.status(400).json({ error: 'Password / PIN must be at least 4 characters.' });
+      }
+      nextPinHash = await bcrypt.hash(String(password), 10);
+    }
+
     const { rows } = await pool.query(
       `UPDATE learners
-       SET name = $1, age = $2, gender = $3, last_active_at = NOW()
-       WHERE session_token = $4
-       RETURNING id, name, age, gender, session_token, current_streak, best_streak, created_at`,
-      [trimmedName, numericAge, trimmedGender, String(token)]
+       SET name = $1, username = $2, pin_hash = $3, age = $4, gender = $5, last_active_at = NOW()
+       WHERE id = $6
+       RETURNING id, name, username, age, gender, session_token, current_streak, best_streak, created_at,
+                 (pin_hash IS NOT NULL) AS has_password`,
+      [trimmedName, nextUsername, nextPinHash, numericAge, trimmedGender, current.id]
     );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ error: 'Learner profile not found.' });
-    }
 
     res.json({ learner: rows[0] });
   } catch (err) {
@@ -110,7 +254,7 @@ router.get('/progress', async (req, res, next) => {
     }
 
     const learnerRes = await pool.query(
-      `SELECT id, name, age, gender, current_streak, best_streak, created_at
+      `SELECT id, name, username, age, gender, current_streak, best_streak, created_at
        FROM learners WHERE session_token = $1`,
       [String(token)]
     );

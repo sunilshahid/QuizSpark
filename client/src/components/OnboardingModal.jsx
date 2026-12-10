@@ -1,21 +1,39 @@
 import React, { useState } from 'react';
-import { UserCheck } from 'lucide-react';
+import { Eye, EyeOff, HelpCircle, LogIn, Send, UserCheck } from 'lucide-react';
 import { api, setLearnerToken } from '../api';
 
 export default function OnboardingModal({ onComplete, allowCancel = false, onCancel }) {
+  const [tab, setTab] = useState('register'); // 'register' | 'login' | 'request'
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [age, setAge] = useState('');
   const [gender, setGender] = useState('');
+
+  // Support / Password reset request state
+  const [reqType, setReqType] = useState('password_reset');
+  const [reqMessage, setReqMessage] = useState('');
+  const [reqSuccess, setReqSuccess] = useState('');
+
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e) {
+  function switchTab(next) {
+    setTab(next);
+    setError('');
+    setReqSuccess('');
+  }
+
+  async function handleRegister(e) {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
       const { learner } = await api.createLearner({
         name: name.trim(),
+        username: username.trim().toLowerCase(),
+        password,
         age: Number(age),
         gender,
       });
@@ -28,97 +46,360 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
     }
   }
 
+  async function handleLogin(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const { learner } = await api.loginLearner({
+        username: username.trim().toLowerCase(),
+        password,
+      });
+      setLearnerToken(learner.session_token);
+      onComplete(learner);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRequest(e) {
+    e.preventDefault();
+    setError('');
+    setReqSuccess('');
+    setLoading(true);
+    try {
+      const res = await api.submitSupportRequest({
+        username: username.trim().toLowerCase(),
+        request_type: reqType,
+        message: reqMessage.trim(),
+      });
+      setReqSuccess(res.info || 'Request sent to Admin.');
+      setReqMessage('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-7 animate-pop-in">
+      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 max-h-[92vh] overflow-y-auto animate-pop-in">
         <div className="flex items-center gap-3 mb-4">
-          <img src="/favicon.svg" alt="QuizSpark" className="h-11 w-11 rounded-xl shadow-md" />
+          <img src="/favicon.svg" alt="QuizSpark" className="h-11 w-11 rounded-xl shadow-md shrink-0" />
           <div>
             <h2 className="text-xl font-bold text-slate-900 dark:text-white">Welcome to QuizSpark</h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Quick setup so we can track your progress &amp; streaks.
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              Save your progress &amp; sign back in anytime.
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 mt-5">
-          <div>
-            <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Your Name
-            </label>
-            <input
-              type="text"
-              required
-              minLength={2}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Ali Hassan"
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-4 py-3 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+        {/* Mode Tabs */}
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 mb-4">
+          {[
+            { id: 'register', label: 'New Account' },
+            { id: 'login', label: 'Sign In' },
+            { id: 'request', label: 'Help / Reset' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => switchTab(t.id)}
+              className={`rounded-lg py-2 text-xs font-bold transition ${
+                tab === t.id
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {tab === 'register' && (
+          <form onSubmit={handleRegister} className="space-y-3.5">
             <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Age
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Full Name
               </label>
               <input
-                type="number"
+                type="text"
                 required
-                min={5}
-                max={120}
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-                placeholder="e.g., 21"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-4 py-3 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                minLength={2}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g., Ali Hassan"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Unique Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={40}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.replace(/[^a-zA-Z0-9_.]/g, ''))}
+                  placeholder="e.g., ali_21"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Password / PIN (4+ chars)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    minLength={4}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="4+ chars or digits"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 pl-3.5 pr-9 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((s) => !s)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Age
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={5}
+                  max={120}
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  placeholder="e.g., 21"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Gender
+                </label>
+                <select
+                  required
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="" disabled>Select...</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                  <option value="Prefer not to say">Prefer not to say</option>
+                </select>
+              </div>
+            </div>
+
+            {error && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
+
+            <div className="flex gap-3 pt-1">
+              {allowCancel && (
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold px-5 py-2.5 text-sm shadow-sm transition"
+              >
+                <UserCheck className="w-4 h-4" />
+                {loading ? 'Creating...' : 'Start Practicing'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {tab === 'login' && (
+          <form onSubmit={handleLogin} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Username
+              </label>
+              <input
+                type="text"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Enter your username"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Gender
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Password / PIN
+              </label>
+              <div className="relative">
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password or PIN"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 pl-3.5 pr-9 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((s) => !s)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {error && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
+
+            <div className="flex gap-3 pt-1">
+              {allowCancel && (
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold px-5 py-2.5 text-sm shadow-sm transition"
+              >
+                <LogIn className="w-4 h-4" />
+                {loading ? 'Signing in...' : 'Sign In'}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => switchTab('request')}
+              className="w-full text-center text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline pt-1"
+            >
+              Forgot password? Send a reset request to Admin
+            </button>
+          </form>
+        )}
+
+        {tab === 'request' && (
+          <form onSubmit={handleRequest} className="space-y-3.5">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-3 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2">
+              <HelpCircle className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+              <span>
+                Need a password reset or help with your account? Send a request to the Admin team.
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Request Type
               </label>
               <select
-                required
-                value={gender}
-                onChange={(e) => setGender(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-4 py-3 text-base text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                value={reqType}
+                onChange={(e) => setReqType(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3 py-2.5 text-sm"
               >
-                <option value="" disabled>Select...</option>
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-                <option value="Prefer not to say">Prefer not to say</option>
+                <option value="password_reset">Forgot Password / Reset PIN</option>
+                <option value="other">Other Account / Test Request</option>
               </select>
             </div>
-          </div>
 
-          {error && (
-            <p className="text-sm text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl px-3.5 py-2.5">
-              {error}
-            </p>
-          )}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Username {reqType === 'other' ? '(Optional)' : ''}
+              </label>
+              <input
+                type="text"
+                required={reqType === 'password_reset'}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Your username"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-sm"
+              />
+            </div>
 
-          <div className="flex gap-3 pt-2">
-            {allowCancel && (
-              <button
-                type="button"
-                onClick={onCancel}
-                className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                Cancel
-              </button>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Message {reqType === 'password_reset' ? '(Optional)' : ''}
+              </label>
+              <textarea
+                rows={2}
+                required={reqType === 'other'}
+                value={reqMessage}
+                onChange={(e) => setReqMessage(e.target.value)}
+                placeholder="Write details for the admin..."
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2 text-sm"
+              />
+            </div>
+
+            {error && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl px-3 py-2">
+                {error}
+              </p>
             )}
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold px-5 py-3 text-sm sm:text-base shadow-sm transition"
-            >
-              <UserCheck className="w-4 h-4" />
-              {loading ? 'Starting...' : 'Start Practicing'}
-            </button>
-          </div>
-        </form>
+            {reqSuccess && (
+              <p className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 rounded-xl px-3 py-2">
+                {reqSuccess}
+              </p>
+            )}
+
+            <div className="flex gap-3 pt-1">
+              {allowCancel && (
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold px-5 py-2.5 text-sm shadow-sm transition"
+              >
+                <Send className="w-4 h-4" />
+                {loading ? 'Sending...' : 'Send Request'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

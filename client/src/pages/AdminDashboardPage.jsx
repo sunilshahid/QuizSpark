@@ -102,6 +102,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
     canManageBank && { id: 'categories', label: 'Categories & Tags', icon: FolderTree },
     canManageBank && { id: 'bank', label: 'Question Bank', icon: Database },
     canViewData && { id: 'analytics', label: 'Learner Data', icon: BarChart3 },
+    canViewData && { id: 'requests', label: 'User Requests', icon: Bell },
     canCreateAdmin && { id: 'team', label: 'Admins & Roles', icon: Users },
   ].filter(Boolean);
 
@@ -290,6 +291,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
           {activeTab === 'categories' && canManageBank && <CategoriesSection onChanged={refreshMeta} />}
           {activeTab === 'bank' && canManageBank && <QuestionBankSection meta={meta} onChanged={refreshMeta} />}
           {activeTab === 'analytics' && canViewData && <AnalyticsSection />}
+          {activeTab === 'requests' && canViewData && <RequestsSection />}
           {activeTab === 'team' && canCreateAdmin && <TeamSection currentAdminId={admin.id} />}
         </div>
       </div>
@@ -1405,15 +1407,15 @@ function DraftsSection({ meta, canManageBank, onChanged }) {
           {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
         </select>
         <select value={unit} onChange={(e) => { setUnit(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All Units</option>
+          <option value="ALL">All / Skip Units</option>
           {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
         </select>
         <select value={chapter} onChange={(e) => { setChapter(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All Chapters</option>
+          <option value="ALL">All / Skip Chapters</option>
           {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
         </select>
         <select value={topic} onChange={(e) => { setTopic(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All Topics</option>
+          <option value="ALL">All / Skip Topics</option>
           {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
         </select>
         <select value={tag} onChange={(e) => { setTag(e.target.value); setPage(1); }} className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
@@ -2041,6 +2043,15 @@ function AnalyticsSection() {
     setSelectedLearner(detail);
   }
 
+  async function handleDeleteLearner(l) {
+    if (!window.confirm(`Delete user "${l.name}"${l.username ? ` (@${l.username})` : ''} and all their progress permanently?`)) {
+      return;
+    }
+    await api.deleteAdminLearner(l.id);
+    if (selectedLearner?.learner?.id === l.id) setSelectedLearner(null);
+    load(search);
+  }
+
   if (!data) return <div className="p-8 text-center text-slate-500">Loading analytics...</div>;
 
   return (
@@ -2133,7 +2144,10 @@ function AnalyticsSection() {
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="font-bold text-sm text-slate-900 dark:text-white">{l.name}</div>
+                  <div className="font-bold text-sm text-slate-900 dark:text-white">
+                    {l.name}{' '}
+                    {l.username && <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">@{l.username}</span>}
+                  </div>
                   <div className="text-xs text-slate-500">
                     Age {l.age} · {l.gender} · {l.tests_taken} exams
                   </div>
@@ -2179,7 +2193,10 @@ function AnalyticsSection() {
               {displayedLearners.map((l) => (
                 <tr key={l.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   <td className="py-3 pr-3">
-                    <div className="font-semibold text-slate-900 dark:text-white">{l.name}</div>
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      {l.name}{' '}
+                      {l.username && <span className="text-xs text-indigo-600 dark:text-indigo-400">@{l.username}</span>}
+                    </div>
                     <div className="text-xs text-slate-500">Age {l.age} · {l.gender}</div>
                   </td>
                   <td className="py-3 px-3 font-medium">
@@ -2199,13 +2216,20 @@ function AnalyticsSection() {
                     </div>
                   </td>
                   <td className="py-3 px-3 font-bold text-orange-500">{l.best_streak}</td>
-                  <td className="py-3 pl-3 text-right">
+                  <td className="py-3 pl-3 text-right space-x-3">
                     <button
                       type="button"
                       onClick={() => openLearnerDetail(l.id)}
                       className="text-indigo-600 dark:text-indigo-400 text-xs font-bold hover:underline"
                     >
                       View Details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteLearner(l)}
+                      className="text-rose-600 text-xs font-bold hover:underline"
+                    >
+                      Delete
                     </button>
                   </td>
                 </tr>
@@ -2226,9 +2250,18 @@ function AnalyticsSection() {
                   {selectedLearner.learner.best_streak}
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedLearner(null)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleDeleteLearner(selectedLearner.learner)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete User
+                </button>
+                <button type="button" onClick={() => setSelectedLearner(null)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div>
@@ -2268,6 +2301,188 @@ function AnalyticsSection() {
               )}
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 5B. STUDENT SUPPORT & PASSWORD RESET REQUESTS
+ * ========================================================================== */
+function RequestsSection() {
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [newPasswords, setNewPasswords] = useState({});
+  const [notes, setNotes] = useState({});
+  const [busyId, setBusyId] = useState(null);
+  const [msg, setMsg] = useState('');
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await api.getAdminRequests();
+      setRequests(res.requests || []);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function handleResetPassword(r) {
+    const np = newPasswords[r.id] || '';
+    if (np.length < 4) {
+      alert('Enter a new password / PIN of at least 4 characters.');
+      return;
+    }
+    setBusyId(r.id);
+    setMsg('');
+    try {
+      await api.resetLearnerPasswordFromRequest(r.id, {
+        new_password: np,
+        admin_note: notes[r.id] || '',
+      });
+      setMsg(`Password reset for @${r.username} and request resolved!`);
+      await load();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleResolveOther(r) {
+    setBusyId(r.id);
+    setMsg('');
+    try {
+      await api.resolveAdminRequest(r.id, { admin_note: notes[r.id] || '' });
+      setMsg('Request marked as resolved.');
+      await load();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const pendingCount = requests.filter((r) => r.status === 'pending').length;
+
+  return (
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Bell className="w-5 h-5 text-indigo-500 shrink-0" />
+            User Requests ({pendingCount} Pending)
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Reset forgotten student passwords/PINs or resolve general student requests.
+          </p>
+        </div>
+      </div>
+
+      {msg && (
+        <div className="rounded-xl px-4 py-3 text-sm border bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300">
+          {msg}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="py-8 text-center text-sm text-slate-500">Loading requests...</div>
+      ) : requests.length === 0 ? (
+        <div className="py-10 text-center text-sm text-slate-500">No student requests yet.</div>
+      ) : (
+        <div className="space-y-3">
+          {requests.map((r) => (
+            <div
+              key={r.id}
+              className={`rounded-xl border p-4 space-y-3 ${
+                r.status === 'pending'
+                  ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/30 dark:bg-amber-950/10'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 opacity-80'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                      r.request_type === 'password_reset'
+                        ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {r.request_type === 'password_reset' ? 'Password Reset' : 'General Request'}
+                  </span>
+                  <span className="font-bold text-sm text-slate-900 dark:text-white">
+                    {r.learner_name || (r.username ? `@${r.username}` : 'Guest')}
+                  </span>
+                  {r.username && <span className="text-xs text-indigo-600 dark:text-indigo-400">@{r.username}</span>}
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    r.status === 'pending'
+                      ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200'
+                      : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {r.status === 'pending' ? 'Pending' : 'Resolved'}
+                </span>
+              </div>
+
+              {r.message && (
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300">{r.message}</p>
+              )}
+
+              <div className="text-[11px] text-slate-500">
+                Submitted: {new Date(r.created_at).toLocaleString()}
+                {r.resolved_at && ` · Resolved: ${new Date(r.resolved_at).toLocaleString()}`}
+                {r.admin_note && ` · Note: ${r.admin_note}`}
+              </div>
+
+              {r.status === 'pending' && (
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  {r.request_type === 'password_reset' && (
+                    <input
+                      type="text"
+                      value={newPasswords[r.id] || ''}
+                      onChange={(e) => setNewPasswords((p) => ({ ...p, [r.id]: e.target.value }))}
+                      placeholder="New Password / PIN (4+ chars)"
+                      className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                    />
+                  )}
+                  <input
+                    type="text"
+                    value={notes[r.id] || ''}
+                    onChange={(e) => setNotes((n) => ({ ...n, [r.id]: e.target.value }))}
+                    placeholder="Admin note (optional)"
+                    className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                  />
+                  {r.request_type === 'password_reset' ? (
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => handleResetPassword(r)}
+                      className="shrink-0 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 text-xs font-semibold"
+                    >
+                      {busyId === r.id ? 'Resetting...' : 'Reset Password'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => handleResolveOther(r)}
+                      className="shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-xs font-semibold"
+                    >
+                      {busyId === r.id ? 'Saving...' : 'Mark Resolved'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>
