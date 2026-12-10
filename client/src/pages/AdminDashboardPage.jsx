@@ -703,11 +703,12 @@ function ManualCreatorSection({ meta, canManageBank, onSaved }) {
  * 2. BULK IMPORT (Separate Process: Regex / PDF / Images -> Verification Queue)
  * ========================================================================== */
 function BulkImportSection({ meta, canManageBank, onSaved }) {
+  const [step, setStep] = useState(1); // 1: Categories & Tags -> 2: Source & Verification Queue
   const [sourceMode, setSourceMode] = useState('text');
-  const [defaultBook, setDefaultBook] = useState('General Book');
-  const [defaultUnit, setDefaultUnit] = useState('General Unit');
-  const [defaultChapter, setDefaultChapter] = useState('Chapter 1: General');
-  const [defaultTopic, setDefaultTopic] = useState('General');
+  const [defaultBook, setDefaultBook] = useState(meta.books[0]?.name || 'General Book');
+  const [defaultUnit, setDefaultUnit] = useState('');
+  const [defaultChapter, setDefaultChapter] = useState('');
+  const [defaultTopic, setDefaultTopic] = useState('');
   const [defaultTags, setDefaultTags] = useState(['General']);
 
   const [rawText, setRawText] = useState('');
@@ -804,9 +805,9 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
       prev.map((item) => ({
         ...item,
         book: defaultBook || item.book,
-        unit: defaultUnit || item.unit,
-        chapter: defaultChapter || item.chapter,
-        unit_topic: defaultTopic || item.unit_topic,
+        unit: defaultUnit,
+        chapter: defaultChapter,
+        unit_topic: defaultTopic,
         tags: [...defaultTags],
       }))
     );
@@ -838,38 +839,80 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
     }
   }
 
-  return (
-    <div className="space-y-5">
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          1. Fallback Categories &amp; Tags for Imported MCQs
-        </h2>
+  if (step === 1) {
+    return (
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
+        <div>
+          <span className="rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 px-3 py-1 text-xs font-bold">
+            Bulk Import · Step 1 of 2
+          </span>
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-2">
+            Choose Book, Unit, Chapter, Topic &amp; Tags
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+            Select the default book and optional unit/chapter/topic for imported MCQs, then paste text or upload PDF/images.
+          </p>
+        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <CategorySelect label="Book" value={defaultBook} onChange={setDefaultBook} options={meta.books} fallback="General Book" />
           <CategorySelect label="Unit" value={defaultUnit} onChange={setDefaultUnit} options={meta.units} fallback="General Unit" optional />
           <CategorySelect label="Chapter" value={defaultChapter} onChange={setDefaultChapter} options={meta.chapters} fallback="Chapter 1: General" optional />
           <CategorySelect label="Topic" value={defaultTopic} onChange={setDefaultTopic} options={meta.topics} fallback="General" optional />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-500 mr-1">Tags:</span>
-          {meta.tags.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => toggleDefaultTag(t)}
-              className={`rounded-full px-3 py-1 text-xs font-semibold border transition ${
-                defaultTags.includes(t)
-                  ? 'border-indigo-600 bg-indigo-600 text-white'
-                  : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {defaultTags.includes(t) ? '✓ ' : ''}
-              {t}
-            </button>
-          ))}
+        <div>
+          <label className="block text-xs font-bold uppercase text-slate-500 mb-2">Tags</label>
+          <div className="flex flex-wrap gap-2">
+            {meta.tags.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => toggleDefaultTag(t)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border transition ${
+                  defaultTags.includes(t)
+                    ? 'border-indigo-600 bg-indigo-600 text-white'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {defaultTags.includes(t) ? '✓ ' : ''}
+                {t}
+              </button>
+            ))}
+          </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setStep(2)}
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-3 text-sm transition"
+        >
+          <span>Continue to Import Source</span>
+          <ArrowRight className="w-4 h-4 shrink-0" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <button
+            type="button"
+            onClick={() => setStep(1)}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline mb-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Change Book / Categories / Tags
+          </button>
+          <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+            {[defaultBook, defaultUnit, defaultChapter, defaultTopic].filter(Boolean).join(' · ') || 'General Book'}
+          </div>
+          <div className="text-[11px] text-slate-500">Tags: {defaultTags.join(', ')}</div>
+        </div>
+        <span className="rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 px-3 py-1 text-xs font-bold">
+          Step 2 of 2
+        </span>
       </div>
 
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
@@ -1056,9 +1099,9 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                   <input value={item.book || ''} onChange={(e) => updateQueueItem(idx, 'book', e.target.value)} placeholder="Book" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
-                  <input value={item.unit || ''} onChange={(e) => updateQueueItem(idx, 'unit', e.target.value)} placeholder="Unit" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
-                  <input value={item.chapter || ''} onChange={(e) => updateQueueItem(idx, 'chapter', e.target.value)} placeholder="Chapter" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
-                  <input value={item.unit_topic || ''} onChange={(e) => updateQueueItem(idx, 'unit_topic', e.target.value)} placeholder="Topic" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
+                  <input value={item.unit || ''} onChange={(e) => updateQueueItem(idx, 'unit', e.target.value)} placeholder="Unit (optional)" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
+                  <input value={item.chapter || ''} onChange={(e) => updateQueueItem(idx, 'chapter', e.target.value)} placeholder="Chapter (optional)" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
+                  <input value={item.unit_topic || ''} onChange={(e) => updateQueueItem(idx, 'unit_topic', e.target.value)} placeholder="Topic (optional)" className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs" />
                   <select value={item.correct_option} onChange={(e) => updateQueueItem(idx, 'correct_option', e.target.value)} className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-bold">
                     <option value="">Answer...</option>
                     <option value="A">Correct: A</option>
@@ -2419,6 +2462,7 @@ function TeamSection({ currentAdminId }) {
  * 7. PUBLISHED TESTS & PER-LEARNER QUESTION-BY-QUESTION RESULTS
  * ========================================================================== */
 function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
+  const [view, setView] = useState('home'); // 'home' | 'step1' | 'step2'
   const [tests, setTests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState('');
@@ -2440,8 +2484,8 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
   const [msg, setMsg] = useState('');
 
   // Results modal state
-  const [resultsModal, setResultsModal] = useState(null); // { test, results }
-  const [selectedAttempt, setSelectedAttempt] = useState(null); // { learner_name, answers: [] }
+  const [resultsModal, setResultsModal] = useState(null);
+  const [selectedAttempt, setSelectedAttempt] = useState(null);
 
   async function load() {
     setLoading(true);
@@ -2477,11 +2521,11 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
   }
 
   useEffect(() => {
-    if (selectionMode === 'custom') {
+    if (view === 'step2' && selectionMode === 'custom') {
       loadBankPicker(bankSearch);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionMode, book, unit, chapter, topic]);
+  }, [view, selectionMode, book, unit, chapter, topic]);
 
   function toggleSelectedMcq(id) {
     setSelectedMcqIds((prev) =>
@@ -2499,6 +2543,22 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
 
   function toggleTag(t) {
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  }
+
+  function resetBuilder() {
+    setTitle('');
+    setDescription('');
+    setBook('ALL');
+    setUnit('ALL');
+    setChapter('ALL');
+    setTopic('ALL');
+    setTags([]);
+    setCount('20');
+    setTimeLimitMin('30');
+    setSelectionMode('filter');
+    setSelectedMcqIds([]);
+    setCustomMcqs([]);
+    setMsg('');
   }
 
   async function handleCreate(e) {
@@ -2522,12 +2582,10 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
         selected_mcq_ids: selectionMode === 'custom' ? selectedMcqIds : [],
         new_mcqs: selectionMode === 'custom' ? customMcqs : [],
       });
-      setTitle('');
-      setDescription('');
-      setSelectedMcqIds([]);
-      setCustomMcqs([]);
+      resetBuilder();
+      setView('home');
       setMsg('Test published! Students now see a notification banner on their Home screen.');
-      load();
+      await load();
     } catch (err) {
       setMsg(err.message);
     } finally {
@@ -2546,82 +2604,150 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
     setSelectedAttempt({ ...attempt, answers: res.answers || [] });
   }
 
-  return (
-    <div className="space-y-5">
-      {canCreateTests && (
-        <form
-          onSubmit={handleCreate}
-          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
-        >
+  /* STEP 1: Test Title, Time Limit, Book/Unit/Chapter/Topic/Tags */
+  if (view === 'step1' && canCreateTests) {
+    return (
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold flex items-center gap-2">
-              <Bell className="w-5 h-5 text-amber-500 shrink-0" />
-              Publish a New Test (Notifies All Students)
+            <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-3 py-1 text-xs font-bold">
+              New Test · Step 1 of 2
+            </span>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white mt-2">
+              Test Details &amp; Categories
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Creates a fixed set of MCQs so every student takes the exact same test and you can inspect every answer.
-            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setView('home')}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+          >
+            <ArrowLeft className="w-4 h-4" /> Back
+          </button>
+        </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Test Title</label>
             <input
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Test Title (e.g., Weekly Physics Quiz #1)"
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+              placeholder="e.g., Weekly Quiz #1"
+              className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
             />
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Time Limit (Min, 0 = Untimed)</label>
             <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Short instructions (optional)"
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+              type="number"
+              min={0}
+              max={300}
+              value={timeLimitMin}
+              onChange={(e) => setTimeLimitMin(e.target.value)}
+              className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
             />
           </div>
+        </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <select value={book} onChange={(e) => setBook(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-              <option value="ALL">All Books</option>
-              {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-            </select>
-            <select value={unit} onChange={(e) => setUnit(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-              <option value="ALL">All Units</option>
-              {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
-            </select>
-            <select value={chapter} onChange={(e) => setChapter(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-              <option value="ALL">All Chapters</option>
-              {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-            </select>
-            <select value={topic} onChange={(e) => setTopic(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-              <option value="ALL">All Topics</option>
-              {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-            </select>
+        <div>
+          <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Instructions (Optional)</label>
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Short instructions for students..."
+            className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <select value={book} onChange={(e) => setBook(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+            <option value="ALL">All Books</option>
+            {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+          </select>
+          <select value={unit} onChange={(e) => setUnit(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+            <option value="ALL">All Units</option>
+            {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
+          </select>
+          <select value={chapter} onChange={(e) => setChapter(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+            <option value="ALL">All Chapters</option>
+            {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+          <select value={topic} onChange={(e) => setTopic(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+            <option value="ALL">All Topics</option>
+            {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {meta.tags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => toggleTag(t)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold border ${
+                tags.includes(t)
+                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                  : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {tags.includes(t) ? '✓ ' : ''}
+              {t}
+            </button>
+          ))}
+        </div>
+
+        {msg && <p className="text-xs font-semibold text-rose-600">{msg}</p>}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (!title.trim()) {
+              setMsg('Please enter a test title first.');
+              return;
+            }
+            setMsg('');
+            setView('step2');
+          }}
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-3 text-sm transition"
+        >
+          <span>Continue to Select / Add MCQs</span>
+          <ArrowRight className="w-4 h-4 shrink-0" />
+        </button>
+      </div>
+    );
+  }
+
+  /* STEP 2: Pick from Bank, Create New MCQs, or Random by Filter -> Publish */
+  if (view === 'step2' && canCreateTests) {
+    return (
+      <form onSubmit={handleCreate} className="space-y-4">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <button
+              type="button"
+              onClick={() => setView('step1')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline mb-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Change Title / Categories
+            </button>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">{title}</div>
+            <div className="text-xs text-slate-500">
+              {[book !== 'ALL' && book, unit !== 'ALL' && unit, chapter !== 'ALL' && chapter, topic !== 'ALL' && topic].filter(Boolean).join(' · ') || 'All Categories'} ·{' '}
+              {Number(timeLimitMin) > 0 ? `${timeLimitMin} min` : 'Untimed'}
+            </div>
           </div>
+          <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-3 py-1 text-xs font-bold">
+            Step 2 of 2
+          </span>
+        </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {meta.tags.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => toggleTag(t)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold border ${
-                  tags.includes(t)
-                    ? 'border-indigo-600 bg-indigo-600 text-white'
-                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {tags.includes(t) ? '✓ ' : ''}
-                {t}
-              </button>
-            ))}
-          </div>
-
-          {/* Question Selection Mode: Random by Filter vs Pick & Create MCQs */}
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setSelectionMode('filter')}
-              className={`rounded-xl px-3 py-2 text-xs font-bold border transition ${
+              className={`rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold border transition ${
                 selectionMode === 'filter'
                   ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -2632,7 +2758,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
             <button
               type="button"
               onClick={() => setSelectionMode('custom')}
-              className={`rounded-xl px-3 py-2 text-xs font-bold border transition ${
+              className={`rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold border transition ${
                 selectionMode === 'custom'
                   ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -2642,14 +2768,25 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
             </button>
           </div>
 
-          {selectionMode === 'custom' && (
-            <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-slate-50/70 dark:bg-slate-800/30 p-3.5 space-y-4">
-              {/* Pick from Question Bank */}
+          {selectionMode === 'filter' ? (
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
+                Number of Random MCQs
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={count}
+                onChange={(e) => setCount(e.target.value)}
+                className="w-full sm:w-48 h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
+              />
+            </div>
+          ) : (
+            <div className="space-y-4">
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase text-slate-600 dark:text-slate-300">
-                    1. Pick from Question Bank ({selectedMcqIds.length} selected)
-                  </span>
+                <div className="text-xs font-bold uppercase text-slate-600 dark:text-slate-300">
+                  1. Pick from Question Bank ({selectedMcqIds.length} selected)
                 </div>
                 <div className="flex items-stretch gap-2">
                   <input
@@ -2662,17 +2799,17 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                       }
                     }}
                     placeholder="Search bank MCQs..."
-                    className="flex-1 min-w-0 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs"
+                    className="flex-1 min-w-0 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs"
                   />
                   <button
                     type="button"
                     onClick={() => loadBankPicker(bankSearch)}
-                    className="h-9 shrink-0 rounded-xl bg-indigo-600 text-white px-3 text-xs font-semibold"
+                    className="h-9 shrink-0 rounded-xl bg-indigo-600 text-white px-3.5 text-xs font-semibold"
                   >
                     Find
                   </button>
                 </div>
-                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
                   {loadingBank ? (
                     <p className="text-xs text-slate-500 py-3 text-center">Loading bank MCQs...</p>
                   ) : bankItems.length === 0 ? (
@@ -2686,7 +2823,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                           className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer text-xs transition ${
                             checked
                               ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40'
                           }`}
                         >
                           <input
@@ -2710,8 +2847,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                 </div>
               </div>
 
-              {/* Create New MCQs directly for this Test */}
-              <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+              <div className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase text-slate-600 dark:text-slate-300">
                     2. Create New MCQs for This Test ({customMcqs.length})
@@ -2719,7 +2855,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                   <button
                     type="button"
                     onClick={addCustomTestMcq}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 text-xs font-semibold"
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 text-xs font-semibold"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add New MCQ
                   </button>
@@ -2728,7 +2864,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                 {customMcqs.map((cm, idx) => (
                   <div
                     key={cm.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 space-y-2"
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-3 space-y-2"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
@@ -2748,7 +2884,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                       value={cm.question_text}
                       onChange={(e) => updateCustomTestMcq(idx, 'question_text', e.target.value)}
                       placeholder="Question text..."
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {['a', 'b', 'c', 'd'].map((l) => (
@@ -2758,7 +2894,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                           value={cm[`option_${l}`]}
                           onChange={(e) => updateCustomTestMcq(idx, `option_${l}`, e.target.value)}
                           placeholder={`Option ${l.toUpperCase()}`}
-                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
                         />
                       ))}
                     </div>
@@ -2766,7 +2902,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                       <select
                         value={cm.correct_option}
                         onChange={(e) => updateCustomTestMcq(idx, 'correct_option', e.target.value)}
-                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold"
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-bold"
                       >
                         <option value="A">Correct: A</option>
                         <option value="B">Correct: B</option>
@@ -2777,7 +2913,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                         value={cm.explanation}
                         onChange={(e) => updateCustomTestMcq(idx, 'explanation', e.target.value)}
                         placeholder="Explanation (optional)"
-                        className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                        className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
                       />
                     </div>
                   </div>
@@ -2786,52 +2922,62 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 items-end">
-            {selectionMode === 'filter' ? (
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Questions Count</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={500}
-                  value={count}
-                  onChange={(e) => setCount(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Total Selected</label>
-                <div className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/60 px-3.5 flex items-center text-sm font-bold text-indigo-600 dark:text-indigo-400">
-                  {selectedMcqIds.length + customMcqs.length} MCQs
-                </div>
-              </div>
-            )}
-            <div>
-              <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Time Limit (Min)</label>
-              <input
-                type="number"
-                min={0}
-                max={300}
-                value={timeLimitMin}
-                onChange={(e) => setTimeLimitMin(e.target.value)}
-                placeholder="0 = Untimed"
-                className="w-full h-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm"
-              />
-            </div>
+          {msg && <p className="text-xs font-semibold text-rose-600">{msg}</p>}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setView('home')}
+              className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={creating}
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-semibold px-6 py-2.5 text-sm transition"
+            >
+              <Bell className="w-4 h-4 shrink-0" />
+              {creating ? 'Publishing...' : 'Publish Test Now'}
+            </button>
           </div>
+        </div>
+      </form>
+    );
+  }
 
-          {msg && <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{msg}</p>}
-
+  /* HOME: Create New Test button + Published Tests & Results */
+  return (
+    <div className="space-y-5">
+      {canCreateTests && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Bell className="w-5 h-5 text-amber-500 shrink-0" />
+              Published Tests &amp; Results
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Create an official test for students and inspect every student&apos;s score and answer breakdown.
+            </p>
+          </div>
           <button
-            type="submit"
-            disabled={creating}
-            className="inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold px-5 py-2.5 text-sm transition"
+            type="button"
+            onClick={() => {
+              resetBuilder();
+              setView('step1');
+            }}
+            className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold px-4 py-2.5 text-sm transition"
           >
-            <Bell className="w-4 h-4 shrink-0" />
-            {creating ? 'Publishing...' : 'Publish Test Now'}
+            <PlusCircle className="w-4 h-4 shrink-0" />
+            New Test
           </button>
-        </form>
+        </div>
+      )}
+
+      {msg && (
+        <div className="rounded-xl px-4 py-3 text-sm border bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300">
+          {msg}
+        </div>
       )}
 
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
