@@ -1,5 +1,6 @@
 const express = require('express');
 const { pool } = require('../db');
+const { notifyStudents } = require('../utils/firebaseNotifier');
 const { requireAdmin, requirePermission, requireAnyPermission } = require('../middleware/auth');
 
 const router = express.Router();
@@ -324,6 +325,15 @@ router.post('/admin/published', requireAdmin, requirePermission('can_create_test
     );
 
     await client.query('COMMIT');
+
+    if (rows[0]?.is_active) {
+      notifyStudents({
+        title: 'New Assigned Test Published',
+        body: `${rows[0].title} (${rows[0].question_count} MCQs) is now available.`,
+        data: { type: 'published_test', test_id: rows[0].id },
+      }).catch(() => {});
+    }
+
     res.status(201).json({ test: rows[0] });
   } catch (err) {
     await client.query('ROLLBACK');

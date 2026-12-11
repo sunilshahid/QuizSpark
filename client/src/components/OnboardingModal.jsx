@@ -87,36 +87,24 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 max-h-[92vh] overflow-y-auto animate-pop-in">
-        <div className="flex items-center gap-3 mb-4">
+        <div className="flex items-center gap-3 mb-5">
           <img src="/favicon.svg" alt="QuizSpark" className="h-11 w-11 rounded-xl shadow-md shrink-0" />
           <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">Welcome to QuizSpark</h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              {tab === 'register'
+                ? 'Create Your Account'
+                : tab === 'login'
+                ? 'Sign In to QuizSpark'
+                : 'Reset Password / Help'}
+            </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Save your progress &amp; sign back in anytime.
+              {tab === 'register'
+                ? 'Set a username & password to keep your progress anywhere.'
+                : tab === 'login'
+                ? 'Welcome back! Enter your username and password.'
+                : 'Send a reset or help request to your admin.'}
             </p>
           </div>
-        </div>
-
-        {/* Mode Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 mb-4">
-          {[
-            { id: 'register', label: 'New Account' },
-            { id: 'login', label: 'Sign In' },
-            { id: 'request', label: 'Help / Reset' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => switchTab(t.id)}
-              className={`rounded-lg py-2 text-xs font-bold transition ${
-                tab === t.id
-                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
         </div>
 
         {tab === 'register' && (
@@ -239,6 +227,16 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
                 {loading ? 'Creating...' : 'Start Practicing'}
               </button>
             </div>
+
+            <div className="pt-2 text-center border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => switchTab('login')}
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Already have an account? Sign in
+              </button>
+            </div>
           </form>
         )}
 
@@ -307,13 +305,22 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => switchTab('request')}
-              className="w-full text-center text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline pt-1"
-            >
-              Forgot password? Send a reset request to Admin
-            </button>
+            <div className="flex flex-col items-center gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => switchTab('request')}
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Forgot password? Request reset
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTab('register')}
+                className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:underline"
+              >
+                Don&apos;t have an account? Create one
+              </button>
+            </div>
           </form>
         )}
 
@@ -396,6 +403,16 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
               >
                 <Send className="w-4 h-4" />
                 {loading ? 'Sending...' : 'Send Request'}
+              </button>
+            </div>
+
+            <div className="pt-2 text-center border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => switchTab('login')}
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              >
+                Back to Sign In
               </button>
             </div>
           </form>

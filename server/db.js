@@ -399,6 +399,18 @@ async function initDb() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS fcm_tokens (
+        id SERIAL PRIMARY KEY,
+        token TEXT UNIQUE NOT NULL,
+        role VARCHAR(20) NOT NULL CHECK (role IN ('learner', 'admin')),
+        learner_id INTEGER REFERENCES learners(id) ON DELETE CASCADE,
+        admin_id INTEGER REFERENCES admins(id) ON DELETE CASCADE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_fcm_tokens_role ON fcm_tokens (role);
+      CREATE INDEX IF NOT EXISTS idx_fcm_tokens_learner ON fcm_tokens (learner_id);
+      CREATE INDEX IF NOT EXISTS idx_fcm_tokens_admin ON fcm_tokens (admin_id);
+
       -- Indexes designed for fast filtering & sampling across 50,000+ MCQs
       CREATE INDEX IF NOT EXISTS idx_mcqs_book ON mcqs (book);
       CREATE INDEX IF NOT EXISTS idx_mcqs_unit ON mcqs (unit);

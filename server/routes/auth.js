@@ -173,4 +173,39 @@ router.delete('/admins/:id', requireAdmin, requirePermission('can_create_admin')
   }
 });
 
+// POST /api/auth/fcm-token — Register device push token for currently logged-in admin
+router.post('/fcm-token', requireAdmin, async (req, res, next) => {
+  try {
+    const fcmToken = String(req.body?.token || '').trim();
+    if (!fcmToken) return res.status(400).json({ error: 'FCM token is required.' });
+
+    await pool.query(
+      `INSERT INTO fcm_tokens (token, role, learner_id, admin_id, updated_at)
+       VALUES ($1, 'admin', NULL, $2, NOW())
+       ON CONFLICT (token) DO UPDATE
+       SET role = 'admin', learner_id = NULL, admin_id = $2, updated_at = NOW()`,
+      [fcmToken, req.admin.id]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/auth/fcm-token — Remove admin push token on logout so logged-out admins are not notified
+router.delete('/fcm-token', requireAdmin, async (req, res, next) => {
+  try {
+    const fcmToken = String(req.body?.token || '').trim();
+    if (fcmToken) {
+      await pool.query("DELETE FROM fcm_tokens WHERE token = $1 AND admin_id = $2", [fcmToken, req.admin.id]);
+    } else {
+      await pool.query("DELETE FROM fcm_tokens WHERE role = 'admin' AND admin_id = $1", [req.admin.id]);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
+

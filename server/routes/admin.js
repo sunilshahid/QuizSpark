@@ -1,6 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { pool } = require('../db');
+const { notifyLearner } = require('../utils/firebaseNotifier');
 const { requireAdmin, requirePermission } = require('../middleware/auth');
 
 const router = express.Router();
@@ -197,6 +198,13 @@ router.post('/requests/:id/reset-password', requireAdmin, requirePermission('can
     );
 
     await client.query('COMMIT');
+
+    notifyLearner(targetLearnerId, {
+      title: 'Password Reset Complete',
+      body: 'An admin has updated your QuizSpark password. You can sign in now.',
+      data: { type: 'password_reset', request_id: reqId },
+    }).catch(() => {});
+
     res.json({ resolved: true });
   } catch (err) {
     await client.query('ROLLBACK');

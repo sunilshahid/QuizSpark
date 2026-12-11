@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { pool } = require('../db');
+const { notifyLoggedInAdmins } = require('../utils/firebaseNotifier');
 
 const router = express.Router();
 
@@ -134,6 +135,15 @@ router.post('/requests', async (req, res, next) => {
        RETURNING id, request_type, status, created_at`,
       [learnerId, cleanUsername, cleanType, cleanMsg]
     );
+
+    // Notify only currently logged-in admins
+    notifyLoggedInAdmins({
+      title: cleanType === 'password_reset' ? 'Password Reset Request' : 'Student Help Request',
+      body: cleanUsername
+        ? `@${cleanUsername}: ${cleanMsg || 'Requested a password reset'}`
+        : cleanMsg || 'New student request received',
+      data: { type: 'admin_request', request_id: rows[0].id },
+    }).catch(() => {});
 
     res.status(201).json({
       request: rows[0],
@@ -383,4 +393,42 @@ router.get('/progress', async (req, res, next) => {
   }
 });
 
+// POST /api/learners/fcm-token — Register device push token for logged-in learner
+router.post('/fcm-token', async (req, res, next) => {
+  try {
+    const sessionToken = req.headers['x-learner-token'];
+    const fcmToken = String(req.body?.token || '').trim();
+    if (!sessionToken) return res.status(401).json({ error: 'Learner session required.' });
+    if (!fcmToken) return res.status(400).json({ error: 'FCM token is required.' });
+
+    const lRes = await pool.query('SELECT id FROM learners WHERE session_token = $1 LIMIT 1', [sessionToken]);
+    if (lRes.rows.length === 0) return res.status(404).json({ error: 'Learner not found.' });
+
+    await pool.query(
+      `INSERT INTO fcm_tokens (token, role, learner_id, admin_id, updated_at)
+       VALUES ($1, 'learner', $2, NULL, NOW())
+       ON CONFLICT (token) DO UPDATE
+       SET role = 'learner', learner_id = $2, admin_id = NULL, updated_at = NOW()`,
+      [fcmToken, lRes.rows[0].id]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/learners/fcm-token — Unregister learner token on sign-out/switch
+router.delete('/fcm-token', async (req, res, next) => {
+  try {
+    const fcmToken = String(req.body?.token || '').trim();
+    if (fcmToken) {
+      await pool.query("DELETE FROM fcm_tokens WHERE token = $1 AND role = 'learner'", [fcmToken]);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
+
