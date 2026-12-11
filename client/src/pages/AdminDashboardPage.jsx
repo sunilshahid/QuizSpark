@@ -6,8 +6,11 @@ import {
   ArrowRight,
   BarChart3,
   Bell,
+  Bot,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Database,
   Download,
   Eye,
@@ -19,11 +22,13 @@ import {
   LogOut,
   Menu,
   Moon,
+  Paperclip,
   Pencil,
   Plus,
   PlusCircle,
   Save,
   Search,
+  Send,
   Shield,
   Sparkles,
   Sun,
@@ -40,7 +45,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const navigate = useNavigate();
   const [admin, setAdmin] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState('manual');
+  const [activeTab, setActiveTab] = useState('ai');
   const [menuOpen, setMenuOpen] = useState(false);
   const [meta, setMeta] = useState({
     books: [],
@@ -64,7 +69,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
       .then(([{ admin: me }, m]) => {
         setAdmin(me);
         setMeta(m);
-        if (me.is_super_admin || me.can_upload) setActiveTab('manual');
+        if (me.is_super_admin || me.can_upload) setActiveTab('ai');
         else if (me.can_manage_bank) setActiveTab('drafts');
         else if (me.can_create_tests || me.can_view_test_results) setActiveTab('tests');
         else if (me.can_view_data) setActiveTab('analytics');
@@ -95,6 +100,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const canCreateAdmin = admin.is_super_admin || admin.can_create_admin;
 
   const tabs = [
+    canUpload && { id: 'ai', label: 'AI Assistant', icon: Sparkles },
     canUpload && { id: 'manual', label: 'Create MCQs', icon: PlusCircle },
     canUpload && { id: 'bulk', label: 'Bulk Import', icon: Upload },
     (canUpload || canManageBank) && { id: 'drafts', label: 'Drafts', icon: Save },
@@ -272,6 +278,9 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
         </aside>
 
         <div className="lg:col-span-9 min-w-0">
+          {activeTab === 'ai' && canUpload && (
+            <AiAssistantSection meta={meta} canManageBank={canManageBank} onSaved={refreshMeta} />
+          )}
           {activeTab === 'manual' && canUpload && (
             <ManualCreatorSection meta={meta} canManageBank={canManageBank} onSaved={refreshMeta} />
           )}
@@ -3358,6 +3367,614 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                   </div>
                 ))}
               </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AiAssistantSection({ meta, canManageBank, onSaved }) {
+  const [configured, setConfigured] = useState(true);
+  const [models, setModels] = useState([
+    { id: 1, model_id: 'gemini-4-hydrogen', display_name: 'Gemini 4 Hydrogen', is_default: true },
+    { id: 2, model_id: 'gemini-3.8-flash', display_name: 'Gemini 3.8 Flash', is_default: false },
+  ]);
+  const [selectedModel, setSelectedModel] = useState('gemini-4-hydrogen');
+  const [showModelsPanel, setShowModelsPanel] = useState(false);
+  const [newModelId, setNewModelId] = useState('');
+  const [newModelName, setNewModelName] = useState('');
+  const [modelBusy, setModelBusy] = useState(false);
+
+  const [mode, setMode] = useState('chat'); // 'chat' | 'extract_mcqs'
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [files, setFiles] = useState([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [copiedIdx, setCopiedIdx] = useState(null);
+
+  // Extracted MCQs save controls
+  const [extractedMcqs, setExtractedMcqs] = useState([]);
+  const [saveBook, setSaveBook] = useState(meta.books?.[0]?.name || 'General Book');
+  const [saveUnit, setSaveUnit] = useState('');
+  const [saveChapter, setSaveChapter] = useState('');
+  const [saveTopic, setSaveTopic] = useState('');
+  const [savingMcqs, setSavingMcqs] = useState(false);
+  const [saveBanner, setSaveBanner] = useState('');
+
+  useEffect(() => {
+    api.getAiStatus()
+      .then((res) => {
+        setConfigured(Boolean(res.configured));
+        if (Array.isArray(res.models) && res.models.length > 0) {
+          setModels(res.models);
+          const def = res.models.find((m) => m.is_default) || res.models[0];
+          setSelectedModel(def.model_id);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  async function handleAddModel(e) {
+    e.preventDefault();
+    if (!newModelId.trim()) return;
+    setModelBusy(true);
+    setError('');
+    try {
+      const res = await api.addAiModel({
+        model_id: newModelId.trim(),
+        display_name: newModelName.trim() || newModelId.trim(),
+      });
+      const updated = await api.getAiModels();
+      setModels(updated.models || []);
+      if (res.model?.model_id) setSelectedModel(res.model.model_id);
+      setNewModelId('');
+      setNewModelName('');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setModelBusy(false);
+    }
+  }
+
+  async function handleDeleteModel(id) {
+    setModelBusy(true);
+    setError('');
+    try {
+      await api.deleteAiModel(id);
+      const updated = await api.getAiModels();
+      const nextList = updated.models || [];
+      setModels(nextList);
+      if (nextList.length > 0 && !nextList.some((m) => m.model_id === selectedModel)) {
+        setSelectedModel(nextList[0].model_id);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setModelBusy(false);
+    }
+  }
+
+  function handleFileChange(e) {
+    const picked = Array.from(e.target.files || []);
+    if (!picked.length) return;
+    setFiles((prev) => [...prev, ...picked].slice(0, 5));
+    e.target.value = '';
+  }
+
+  function removeFile(idx) {
+    setFiles((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  async function handleSend(e) {
+    if (e) e.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed && files.length === 0) return;
+
+    setError('');
+    setSaveBanner('');
+    const currentFiles = [...files];
+    const userBubble = {
+      role: 'user',
+      text: trimmed || (currentFiles.length ? `Analyze ${currentFiles.length} attached file(s)` : ''),
+      files: currentFiles.map((f) => ({ name: f.name, type: f.type })),
+      mode,
+    };
+
+    const nextMessages = [...messages, userBubble];
+    setMessages(nextMessages);
+    setInput('');
+    setFiles([]);
+    setSending(true);
+
+    try {
+      const fd = new FormData();
+      fd.append('model', selectedModel);
+      fd.append('mode', mode);
+      fd.append('message', trimmed);
+      fd.append(
+        'history',
+        JSON.stringify(
+          messages
+            .filter((m) => m.role === 'user' || m.role === 'model')
+            .map((m) => ({ role: m.role, text: m.text }))
+        )
+      );
+      currentFiles.forEach((f) => fd.append('files', f));
+
+      const res = await api.sendAiChat(fd);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'model',
+          text: res.reply || '',
+          model: res.model || selectedModel,
+        },
+      ]);
+
+      if (mode === 'extract_mcqs' && Array.isArray(res.mcqs)) {
+        setExtractedMcqs(res.mcqs);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleSaveExtracted(targetStatus) {
+    if (!extractedMcqs.length) return;
+    if (!saveBook.trim()) {
+      setError('Please select or enter a Book before saving MCQs.');
+      return;
+    }
+    setSavingMcqs(true);
+    setError('');
+    try {
+      const payload = extractedMcqs.map((m) => ({
+        ...m,
+        book: saveBook.trim(),
+        unit: saveUnit.trim(),
+        chapter: saveChapter.trim() || m.chapter || '',
+        unit_topic: saveTopic.trim() || m.unit_topic || '',
+      }));
+      const res = await api.bulkSaveMcqs(payload, targetStatus);
+      setSaveBanner(
+        `Saved ${res.insertedCount || payload.length} MCQ(s) to ${
+          targetStatus === 'draft' ? 'Drafts' : 'Question Bank'
+        }.`
+      );
+      setExtractedMcqs([]);
+      if (onSaved) onSaved();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingMcqs(false);
+    }
+  }
+
+  function copyReply(text, idx) {
+    navigator.clipboard?.writeText(text);
+    setCopiedIdx(idx);
+    setTimeout(() => setCopiedIdx(null), 1500);
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Top Bar: Title, Model Selector, Manage Models & Mode Toggle */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-sm shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-bold text-lg text-slate-900 dark:text-white leading-tight">
+                AI Assistant
+              </h2>
+              <p className="text-xs text-slate-500">
+                Chat, upload textbook images or PDFs, and extract MCQs directly to Drafts
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              aria-label="Select AI Model"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100"
+            >
+              {models.map((m) => (
+                <option key={m.id || m.model_id} value={m.model_id}>
+                  {m.display_name} ({m.model_id})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setShowModelsPanel((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Models
+            </button>
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMessages([]);
+                  setExtractedMcqs([]);
+                  setError('');
+                  setSaveBanner('');
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-500 hover:text-rose-600 transition"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Add / Manage Models Panel */}
+        {showModelsPanel && (
+          <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                Available AI Models
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowModelsPanel(false)}
+                className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {models.map((m) => (
+                <span
+                  key={m.id || m.model_id}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-xs font-medium"
+                >
+                  <span>{m.display_name}</span>
+                  <code className="text-[11px] text-slate-400">{m.model_id}</code>
+                  {models.length > 1 && m.id && (
+                    <button
+                      type="button"
+                      disabled={modelBusy}
+                      onClick={() => handleDeleteModel(m.id)}
+                      className="text-rose-500 hover:text-rose-700 ml-0.5"
+                      title="Remove model"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+
+            <form onSubmit={handleAddModel} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={newModelId}
+                onChange={(e) => setNewModelId(e.target.value)}
+                placeholder="Model ID (e.g. gemini-3.5-flash-lite)"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                value={newModelName}
+                onChange={(e) => setNewModelName(e.target.value)}
+                placeholder="Display Name (optional)"
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={modelBusy || !newModelId.trim()}
+                className="rounded-xl bg-indigo-600 text-white px-3 py-2 text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50"
+              >
+                Add Model
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Mode Switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMode('chat')}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              mode === 'chat'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Chat & Study (Text / Images / PDF)
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('extract_mcqs')}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              mode === 'extract_mcqs'
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Extract / Generate MCQs
+          </button>
+        </div>
+
+        {!configured && (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
+            <strong>GEMINI_API_KEY</strong> is not set in your server <code>.env</code> yet. Add your Google AI Studio key to <code>.env</code> and restart the container to enable live replies.
+          </div>
+        )}
+      </div>
+
+      {/* Chat Messages Area */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+        <div className="min-h-[240px] max-h-[460px] overflow-y-auto space-y-3 pr-1">
+          {messages.length === 0 ? (
+            <div className="py-10 text-center space-y-2 text-slate-500">
+              <Bot className="w-8 h-8 mx-auto text-indigo-500 opacity-80" />
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                Ask {models.find((m) => m.model_id === selectedModel)?.display_name || selectedModel} anything
+              </p>
+              <p className="text-xs max-w-md mx-auto">
+                Attach a PDF chapter or textbook image to summarize notes, ask questions, or switch to <strong>Extract / Generate MCQs</strong> to turn them into quiz questions.
+              </p>
+            </div>
+          ) : (
+            messages.map((m, idx) => (
+              <div
+                key={idx}
+                className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <div
+                  className={`max-w-[90%] sm:max-w-[80%] rounded-2xl px-4 py-3 text-sm space-y-2 ${
+                    m.role === 'user'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {Array.isArray(m.files) && m.files.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {m.files.map((f, fIdx) => (
+                        <span
+                          key={fIdx}
+                          className="inline-flex items-center gap-1 rounded-lg bg-black/15 px-2 py-0.5 text-[11px] font-medium"
+                        >
+                          {f.type?.startsWith('image/') ? (
+                            <ImageIcon className="w-3 h-3" />
+                          ) : (
+                            <FileText className="w-3 h-3" />
+                          )}
+                          <span className="truncate max-w-[160px]">{f.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="whitespace-pre-wrap leading-relaxed break-words">{m.text}</div>
+                  {m.role === 'model' && (
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-slate-700/60 text-[11px] text-slate-500">
+                      <span>{m.model}</span>
+                      <button
+                        type="button"
+                        onClick={() => copyReply(m.text, idx)}
+                        className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-400"
+                      >
+                        {copiedIdx === idx ? (
+                          <>
+                            <Check className="w-3 h-3" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" /> Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+          {sending && (
+            <div className="flex justify-start">
+              <div className="rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-3 text-xs text-slate-500 animate-pulse">
+                Thinking with {selectedModel}...
+              </div>
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+            {error}
+          </div>
+        )}
+        {saveBanner && (
+          <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            {saveBanner}
+          </div>
+        )}
+
+        {/* Composer */}
+        <form onSubmit={handleSend} className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+          {files.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {files.map((f, idx) => (
+                <span
+                  key={`${f.name}-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300"
+                >
+                  {f.type?.startsWith('image/') ? (
+                    <ImageIcon className="w-3.5 h-3.5" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5" />
+                  )}
+                  <span className="truncate max-w-[180px]">{f.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeFile(idx)}
+                    className="text-indigo-500 hover:text-rose-600"
+                    aria-label="Remove file"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-end gap-2">
+            <label className="shrink-0 cursor-pointer h-11 w-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:border-indigo-400 transition" title="Attach Images or PDF (max 5 files, 20MB each)">
+              <Paperclip className="w-4 h-4" />
+              <input
+                type="file"
+                multiple
+                accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,text/plain,text/markdown"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+
+            <textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              placeholder={
+                mode === 'extract_mcqs'
+                  ? 'Optional instructions (e.g., "Generate 10 MCQs from Chapter 2")...'
+                  : 'Ask a question, paste text, or attach images / PDFs...'
+              }
+              className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+
+            <button
+              type="submit"
+              disabled={sending || (!input.trim() && files.length === 0)}
+              className="shrink-0 h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm inline-flex items-center gap-1.5 disabled:opacity-50 transition"
+            >
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Send</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Extracted MCQs Review & Save Card */}
+      {extractedMcqs.length > 0 && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-900 p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-base text-slate-900 dark:text-white">
+              Extracted MCQs ({extractedMcqs.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => setExtractedMcqs([])}
+              className="text-xs text-slate-500 hover:text-rose-600"
+            >
+              Dismiss
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <CategorySelect
+              label="Book"
+              value={saveBook}
+              onChange={setSaveBook}
+              options={meta.books || []}
+              fallback="General Book"
+              optional={false}
+            />
+            <CategorySelect
+              label="Unit"
+              value={saveUnit}
+              onChange={setSaveUnit}
+              options={meta.units || []}
+              fallback=""
+              optional={true}
+            />
+            <CategorySelect
+              label="Chapter"
+              value={saveChapter}
+              onChange={setSaveChapter}
+              options={meta.chapters || []}
+              fallback=""
+              optional={true}
+            />
+            <CategorySelect
+              label="Topic"
+              value={saveTopic}
+              onChange={setSaveTopic}
+              options={meta.topics || []}
+              fallback=""
+              optional={true}
+            />
+          </div>
+
+          <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+            {extractedMcqs.map((q, i) => (
+              <div
+                key={q.temp_id || i}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1.5"
+              >
+                <div className="font-semibold text-slate-900 dark:text-white">
+                  {i + 1}. {q.question_text}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-slate-600 dark:text-slate-300">
+                  {['A', 'B', 'C', 'D'].map((opt) => (
+                    <div
+                      key={opt}
+                      className={`rounded-lg px-2 py-1 ${
+                        q.correct_option === opt
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold'
+                          : ''
+                      }`}
+                    >
+                      {opt}) {q[`option_${opt.toLowerCase()}`]}
+                    </div>
+                  ))}
+                </div>
+                {q.explanation && (
+                  <div className="text-slate-500 italic">Explanation: {q.explanation}</div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={savingMcqs}
+              onClick={() => handleSaveExtracted('draft')}
+              className="rounded-xl bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 text-xs font-semibold disabled:opacity-50"
+            >
+              {savingMcqs ? 'Saving...' : 'Save All to Drafts'}
+            </button>
+            {canManageBank && (
+              <button
+                type="button"
+                disabled={savingMcqs}
+                onClick={() => handleSaveExtracted('published')}
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-xs font-semibold disabled:opacity-50"
+              >
+                {savingMcqs ? 'Publishing...' : 'Publish All to Bank'}
+              </button>
             )}
           </div>
         </div>

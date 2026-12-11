@@ -43,7 +43,7 @@ Strip leading labels like "A)" or "1." from option and question strings.`,
   });
 
   const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+    model: defaults.model || process.env.GEMINI_DEFAULT_MODEL || 'gemini-4-hydrogen',
     contents: [{ role: 'user', parts }],
     config: {
       responseMimeType: 'application/json',

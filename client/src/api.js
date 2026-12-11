@@ -130,4 +130,11 @@ export const api = {
   resolveAdminRequest: (id, payload) =>
     request(`/admin/requests/${id}`, { method: 'PATCH', body: payload }),
   exportLearnersCsv: () => request('/admin/export-learners', { rawResponse: true }),
+
+  // Admin AI Assistant
+  getAiStatus: () => request('/ai/status'),
+  getAiModels: () => request('/ai/models'),
+  addAiModel: (payload) => request('/ai/models', { method: 'POST', body: payload }),
+  deleteAiModel: (id) => request(`/ai/models/${id}`, { method: 'DELETE' }),
+  sendAiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
 };

@@ -10,6 +10,7 @@ const learnerRoutes = require('./routes/learners');
 const mcqRoutes = require('./routes/mcqs');
 const testRoutes = require('./routes/tests');
 const adminRoutes = require('./routes/admin');
+const aiRoutes = require('./routes/ai');
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -34,6 +35,7 @@ app.use('/api/learners', learnerRoutes);
 app.use('/api/mcqs', mcqRoutes);
 app.use('/api/tests', testRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/ai', aiRoutes);
 
 // Serve built React frontend in production
 const distPath = path.join(__dirname, '..', 'dist');

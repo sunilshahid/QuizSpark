@@ -391,6 +391,14 @@ async function initDb() {
         answered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS ai_models (
+        id SERIAL PRIMARY KEY,
+        model_id VARCHAR(120) UNIQUE NOT NULL,
+        display_name VARCHAR(160) NOT NULL,
+        is_default BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       -- Indexes designed for fast filtering & sampling across 50,000+ MCQs
       CREATE INDEX IF NOT EXISTS idx_mcqs_book ON mcqs (book);
       CREATE INDEX IF NOT EXISTS idx_mcqs_unit ON mcqs (unit);
@@ -402,6 +410,30 @@ async function initDb() {
       CREATE INDEX IF NOT EXISTS idx_test_sessions_learner ON test_sessions (learner_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_test_sessions_published ON test_sessions (published_test_id, learner_id);
     `);
+
+    // Seed default AI models (only Gemini 4 Hydrogen and Gemini 3.8 Flash by default)
+    const aiModelCount = await client.query('SELECT COUNT(*)::int AS count FROM ai_models');
+    if (aiModelCount.rows[0].count === 0) {
+      await client.query(
+        `INSERT INTO ai_models (model_id, display_name, is_default)
+         VALUES ('gemini-4-hydrogen', 'Gemini 4 Hydrogen', TRUE),
+                ('gemini-3.8-flash', 'Gemini 3.8 Flash', FALSE)
+         ON CONFLICT (model_id) DO NOTHING`
+      );
+    }
+    if (process.env.GEMINI_MODELS) {
+      const extraModels = process.env.GEMINI_MODELS.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const modelId of extraModels) {
+        await client.query(
+          `INSERT INTO ai_models (model_id, display_name, is_default)
+           VALUES ($1, $1, FALSE)
+           ON CONFLICT (model_id) DO NOTHING`,
+          [modelId.slice(0, 120)]
+        );
+      }
+    }
 
     // Seed default Tags into taxonomy
     for (const defaultTag of ['Past Paper', 'General', 'Book Question']) {
