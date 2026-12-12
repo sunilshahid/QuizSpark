@@ -366,11 +366,21 @@ export default function AiWorkspace({
   function handleFileChange(e) {
     const picked = Array.from(e.target.files || []);
     if (picked.length === 0) return;
-    const mapped = picked.map((file) => ({
-      file,
-      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
-    }));
-    setAttachedFiles((prev) => [...prev, ...mapped].slice(0, 5));
+    const MAX_FILES = 10;
+    const remaining = Math.max(0, MAX_FILES - attachedFiles.length);
+    if (picked.length > remaining) {
+      setError(`More than ${MAX_FILES} files are not supported — kept the first ${MAX_FILES} files.`);
+    } else {
+      setError('');
+    }
+    const allowed = picked.slice(0, remaining);
+    if (allowed.length > 0) {
+      const mapped = allowed.map((file) => ({
+        file,
+        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+      }));
+      setAttachedFiles((prev) => [...prev, ...mapped].slice(0, MAX_FILES));
+    }
     e.target.value = '';
   }
 

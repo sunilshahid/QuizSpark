@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import {
@@ -159,6 +159,43 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
       cancelled = true;
     };
   }, [book, unit, chapter, topic, selectedTags]);
+
+  // Cascading filter lists: Book -> Unit -> Chapter -> Topic (hides empty levels for the selected Book)
+  const { filteredBooks, filteredUnits, filteredChapters, filteredTopics } = useMemo(() => {
+    const combos = Array.isArray(meta.combinations) ? meta.combinations : [];
+    if (combos.length === 0) {
+      return {
+        filteredBooks: (meta.books || []).filter((x) => x.count > 0),
+        filteredUnits: (meta.units || []).filter((x) => x.count > 0),
+        filteredChapters: (meta.chapters || []).filter((x) => x.count > 0),
+        filteredTopics: (meta.topics || []).filter((x) => x.count > 0),
+      };
+    }
+
+    const aggregate = (rows, key) => {
+      const map = new Map();
+      for (const r of rows) {
+        const val = String(r[key] || '').trim();
+        if (!val) continue;
+        map.set(val, (map.get(val) || 0) + Number(r.count || 0));
+      }
+      return [...map.entries()]
+        .filter(([, c]) => c > 0)
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    };
+
+    const byBook = book === 'ALL' ? combos : combos.filter((r) => r.book === book);
+    const byUnit = unit === 'ALL' ? byBook : byBook.filter((r) => r.unit === unit);
+    const byChapter = chapter === 'ALL' ? byUnit : byUnit.filter((r) => r.chapter === chapter);
+
+    return {
+      filteredBooks: aggregate(combos, 'book'),
+      filteredUnits: aggregate(byBook, 'unit'),
+      filteredChapters: aggregate(byUnit, 'chapter'),
+      filteredTopics: aggregate(byChapter, 'unit_topic'),
+    };
+  }, [meta, book, unit, chapter]);
 
   // Session clock & countdown timer (for BOTH Practice & Test!)
   useEffect(() => {
@@ -706,16 +743,21 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {meta.books.length > 0 && (
+            {filteredBooks.length > 0 && (
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Book</label>
                 <select
                   value={book}
-                  onChange={(e) => setBook(e.target.value)}
+                  onChange={(e) => {
+                    setBook(e.target.value);
+                    setUnit('ALL');
+                    setChapter('ALL');
+                    setTopic('ALL');
+                  }}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
                 >
                   <option value="ALL">All Books</option>
-                  {meta.books.map((b) => (
+                  {filteredBooks.map((b) => (
                     <option key={b.name} value={b.name}>
                       {b.name} ({b.count})
                     </option>
@@ -724,16 +766,20 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
               </div>
             )}
 
-            {meta.units.length > 0 && (
+            {filteredUnits.length > 0 && (
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Unit</label>
                 <select
                   value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
+                  onChange={(e) => {
+                    setUnit(e.target.value);
+                    setChapter('ALL');
+                    setTopic('ALL');
+                  }}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
                 >
                   <option value="ALL">All Units</option>
-                  {meta.units.map((u) => (
+                  {filteredUnits.map((u) => (
                     <option key={u.name} value={u.name}>
                       {u.name} ({u.count})
                     </option>
@@ -742,16 +788,19 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
               </div>
             )}
 
-            {meta.chapters.length > 0 && (
+            {filteredChapters.length > 0 && (
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Chapter</label>
                 <select
                   value={chapter}
-                  onChange={(e) => setChapter(e.target.value)}
+                  onChange={(e) => {
+                    setChapter(e.target.value);
+                    setTopic('ALL');
+                  }}
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
                 >
                   <option value="ALL">All Chapters</option>
-                  {meta.chapters.map((c) => (
+                  {filteredChapters.map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.name} ({c.count})
                     </option>
@@ -760,7 +809,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
               </div>
             )}
 
-            {meta.topics.length > 0 && (
+            {filteredTopics.length > 0 && (
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Topic</label>
                 <select
@@ -769,7 +818,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
                 >
                   <option value="ALL">All Topics</option>
-                  {meta.topics.map((t) => (
+                  {filteredTopics.map((t) => (
                     <option key={t.name} value={t.name}>
                       {t.name} ({t.count})
                     </option>

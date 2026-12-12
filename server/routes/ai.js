@@ -68,7 +68,7 @@ const ALLOWED_MIME_TYPES = new Set([
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024, files: 5 },
+  limits: { fileSize: 20 * 1024 * 1024, files: 10 },
   fileFilter: (_req, file, cb) => {
     if (ALLOWED_MIME_TYPES.has(file.mimetype)) {
       cb(null, true);
@@ -737,7 +737,7 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
 // ============================================================================
 // POST /api/ai/chat/stream (Live SSE Streaming for Chat mode)
 // ============================================================================
-router.post('/chat/stream', upload.array('files', 5), async (req, res) => {
+router.post('/chat/stream', upload.array('files', 10), async (req, res) => {
   if (!isAiConfigured()) {
     return res.status(400).json({
       error: 'GEMINI_API_KEY is not configured in .env on the server. Add GEMINI_API_KEY to enable the AI Assistant.',
@@ -898,7 +898,7 @@ router.post('/chat/stream', upload.array('files', 5), async (req, res) => {
 // ============================================================================
 // POST /api/ai/chat (Non-streaming JSON route — used for Extract MCQs & fallback)
 // ============================================================================
-router.post('/chat', upload.array('files', 5), async (req, res, next) => {
+router.post('/chat', upload.array('files', 10), async (req, res, next) => {
   try {
     if (!isAiConfigured()) {
       return res.status(400).json({

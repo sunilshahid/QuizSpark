@@ -1041,7 +1041,15 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
               type="file"
               accept="image/*"
               multiple
-              onChange={(e) => setImageFiles(Array.from(e.target.files || []))}
+              onChange={(e) => {
+                const picked = Array.from(e.target.files || []);
+                if (picked.length > 10) {
+                  setImageFiles(picked.slice(0, 10));
+                  setMessage({ type: 'error', text: 'More than 10 images are not supported — uploaded the first 10 images.' });
+                } else {
+                  setImageFiles(picked);
+                }
+              }}
               className="block w-full text-sm text-slate-600 dark:text-slate-300 file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 dark:file:bg-indigo-950 dark:file:text-indigo-300"
             />
             <p className="text-xs text-slate-500">
