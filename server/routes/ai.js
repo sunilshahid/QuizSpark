@@ -630,12 +630,19 @@ async function prepareChatContext(req) {
      LIMIT $2`,
     [chatId, IN_CHAT_HISTORY_LIMIT]
   );
-  const history = prevMsgsRes.rows
-    .reverse()
-    .map((turn) => ({
-      role: turn.role,
-      parts: [{ text: turn.content }],
-    }));
+  const history = [];
+  for (const turn of prevMsgsRes.rows.reverse()) {
+    const last = history[history.length - 1];
+    if (last && last.role === turn.role) {
+      last.parts[0].text += `\n\n${turn.content}`;
+    } else {
+      history.push({ role: turn.role, parts: [{ text: turn.content }] });
+    }
+  }
+  // Ensure history ends on a 'model' turn so the new 'user' turn always alternates cleanly
+  if (history.length > 0 && history[history.length - 1].role === 'user') {
+    history.push({ role: 'model', parts: [{ text: '(Previous response was stopped.)' }] });
+  }
 
   const currentParts = [];
   for (const file of files) {
@@ -744,8 +751,10 @@ router.post('/chat/stream', upload.array('files', 5), async (req, res) => {
   }
 
   let aborted = false;
-  req.on('close', () => {
-    aborted = true;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      aborted = true;
+    }
   });
 
   const sendEvent = (payload) => {
@@ -797,41 +806,39 @@ router.post('/chat/stream', upload.array('files', 5), async (req, res) => {
     const contents = [...ctx.history, { role: 'user', parts: ctx.currentParts }];
     const baseConfig = { systemInstruction: ctx.combinedSystemPrompt };
 
-    let stream;
-    try {
-      stream = await ai.models.generateContentStream({
-        model: ctx.selectedModel,
-        contents,
-        config: {
-          ...baseConfig,
-          thinkingConfig: { thinkingLevel: ctx.thinkingLevel },
-        },
-      });
-    } catch (thinkErr) {
-      const msg = String(thinkErr?.message || '').toLowerCase();
-      if (msg.includes('thinking') || msg.includes('invalid argument') || msg.includes('unknown field')) {
-        stream = await ai.models.generateContentStream({
-          model: ctx.selectedModel,
-          contents,
-          config: baseConfig,
-        });
-      } else {
-        throw thinkErr;
-      }
-    }
-
     let fullText = '';
     let usageMeta = {};
 
-    for await (const chunk of stream) {
-      if (aborted) break;
-      const piece = chunk.text || '';
-      if (piece) {
-        fullText += piece;
-        sendEvent({ type: 'delta', text: piece });
+    const consumeStream = async (cfg) => {
+      const stream = await ai.models.generateContentStream({
+        model: ctx.selectedModel,
+        contents,
+        config: cfg,
+      });
+      for await (const chunk of stream) {
+        if (aborted) break;
+        const piece = chunk.text || '';
+        if (piece) {
+          fullText += piece;
+          sendEvent({ type: 'delta', text: piece });
+        }
+        if (chunk.usageMetadata) {
+          usageMeta = chunk.usageMetadata;
+        }
       }
-      if (chunk.usageMetadata) {
-        usageMeta = chunk.usageMetadata;
+    };
+
+    try {
+      await consumeStream({
+        ...baseConfig,
+        thinkingConfig: { thinkingLevel: ctx.thinkingLevel },
+      });
+    } catch (thinkErr) {
+      const msg = String(thinkErr?.message || '').toLowerCase();
+      if (!fullText && (msg.includes('thinking') || msg.includes('invalid argument') || msg.includes('unknown field'))) {
+        await consumeStream(baseConfig);
+      } else {
+        throw thinkErr;
       }
     }
 
@@ -963,12 +970,18 @@ router.post('/chat', upload.array('files', 5), async (req, res, next) => {
        LIMIT ${IN_CHAT_HISTORY_LIMIT}`,
       [chatId]
     );
-    const history = prevMsgsRes.rows
-      .reverse()
-      .map((turn) => ({
-        role: turn.role,
-        parts: [{ text: turn.content }],
-      }));
+    const history = [];
+    for (const turn of prevMsgsRes.rows.reverse()) {
+      const last = history[history.length - 1];
+      if (last && last.role === turn.role) {
+        last.parts[0].text += `\n\n${turn.content}`;
+      } else {
+        history.push({ role: turn.role, parts: [{ text: turn.content }] });
+      }
+    }
+    if (history.length > 0 && history[history.length - 1].role === 'user') {
+      history.push({ role: 'model', parts: [{ text: '(Previous response was stopped.)' }] });
+    }
 
     // Build attachment metadata + Gemini inline parts
     const attachmentMeta = files.map((f) => ({ name: f.originalname, type: f.mimetype, size: f.size }));

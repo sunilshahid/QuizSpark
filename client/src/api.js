@@ -182,6 +182,18 @@ export const api = {
     const decoder = new TextDecoder();
     let buffer = '';
 
+    const dispatchChunk = (rawBlock) => {
+      const line = rawBlock.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) return;
+      const ev = JSON.parse(jsonStr);
+      if (ev.type === 'error') {
+        throw new Error(ev.error || 'AI stream error.');
+      }
+      onEvent?.(ev);
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -189,20 +201,22 @@ export const api = {
       const parts = buffer.split('\n\n');
       buffer = parts.pop() || '';
       for (const part of parts) {
-        const line = part.trim();
-        if (!line.startsWith('data:')) continue;
-        const jsonStr = line.slice(5).trim();
-        if (!jsonStr) continue;
         try {
-          const ev = JSON.parse(jsonStr);
-          if (ev.type === 'error') {
-            throw new Error(ev.error || 'AI stream error.');
-          }
-          onEvent?.(ev);
+          dispatchChunk(part);
         } catch (parseErr) {
           if (parseErr?.message && !String(parseErr.message).includes('JSON')) {
             throw parseErr;
           }
+        }
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      try {
+        dispatchChunk(buffer);
+      } catch (parseErr) {
+        if (parseErr?.message && !String(parseErr.message).includes('JSON')) {
+          throw parseErr;
         }
       }
     }
