@@ -40,12 +40,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, getAdminToken, setAdminToken } from '../api';
+import AiWorkspace from '../components/AiWorkspace';
 
 export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const navigate = useNavigate();
   const [admin, setAdmin] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState('ai');
+  const [activeTab, setActiveTab] = useState('manual');
+  const [lastNonAiTab, setLastNonAiTab] = useState('manual');
   const [menuOpen, setMenuOpen] = useState(false);
   const [meta, setMeta] = useState({
     books: [],
@@ -69,11 +71,15 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
       .then(([{ admin: me }, m]) => {
         setAdmin(me);
         setMeta(m);
-        if (me.is_super_admin || me.can_upload) setActiveTab('ai');
-        else if (me.can_manage_bank) setActiveTab('drafts');
-        else if (me.can_create_tests || me.can_view_test_results) setActiveTab('tests');
-        else if (me.can_view_data) setActiveTab('analytics');
-        else if (me.can_create_admin) setActiveTab('team');
+        const firstTab =
+          (me.is_super_admin || me.can_upload) ? 'manual' :
+          me.can_manage_bank ? 'drafts' :
+          (me.can_create_tests || me.can_view_test_results) ? 'tests' :
+          me.can_view_data ? 'analytics' :
+          me.can_create_admin ? 'team' :
+          (me.can_use_ai ? 'ai' : 'manual');
+        setActiveTab(firstTab);
+        if (firstTab !== 'ai') setLastNonAiTab(firstTab);
       })
       .catch(() => {
         setAdminToken('');
@@ -92,6 +98,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   }
   if (!admin) return null;
 
+  const canUseAi = admin.is_super_admin || admin.can_use_ai;
   const canUpload = admin.is_super_admin || admin.can_upload;
   const canManageBank = admin.is_super_admin || admin.can_manage_bank;
   const canCreateTests = admin.is_super_admin || admin.can_create_tests;
@@ -100,7 +107,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const canCreateAdmin = admin.is_super_admin || admin.can_create_admin;
 
   const tabs = [
-    canUpload && { id: 'ai', label: 'AI Assistant', icon: Sparkles },
+    canUseAi && { id: 'ai', label: 'AI Assistant', icon: Sparkles },
     canUpload && { id: 'manual', label: 'Create MCQs', icon: PlusCircle },
     canUpload && { id: 'bulk', label: 'Bulk Import', icon: Upload },
     (canUpload || canManageBank) && { id: 'drafts', label: 'Drafts', icon: Save },
@@ -116,8 +123,23 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const CurrentIcon = currentTabObj?.icon || Shield;
 
   function selectTab(id) {
+    if (id !== 'ai') setLastNonAiTab(id);
     setActiveTab(id);
     setMenuOpen(false);
+  }
+
+  // Full-screen Gemini-style AI Workspace (zero double-hamburger, zero nested card padding)
+  if (activeTab === 'ai' && canUseAi) {
+    return (
+      <AiWorkspace
+        admin={admin}
+        darkMode={darkMode}
+        onToggleDarkMode={onToggleDark}
+        canManageBank={canManageBank}
+        onSavedMcqs={refreshMeta}
+        onExit={() => setActiveTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai')?.id || 'manual')}
+      />
+    );
   }
 
   return (
@@ -2602,6 +2624,7 @@ function TeamSection({ currentAdminId }) {
     can_view_test_results: true,
     can_view_data: true,
     can_create_admin: false,
+    can_use_ai: false,
   });
   const [msg, setMsg] = useState('');
 
@@ -2637,6 +2660,7 @@ function TeamSection({ currentAdminId }) {
       can_view_test_results: field === 'can_view_test_results' ? !a.can_view_test_results : a.can_view_test_results,
       can_view_data: field === 'can_view_data' ? !a.can_view_data : a.can_view_data,
       can_create_admin: field === 'can_create_admin' ? !a.can_create_admin : a.can_create_admin,
+      can_use_ai: field === 'can_use_ai' ? !a.can_use_ai : Boolean(a.can_use_ai),
     });
     load();
   }
@@ -2683,6 +2707,7 @@ function TeamSection({ currentAdminId }) {
             ['can_view_test_results', 'View Test Scores & Student Answers'],
             ['can_view_data', 'View Learner Data & Export CSV'],
             ['can_create_admin', 'Create & Manage New Admins'],
+            ['can_use_ai', 'AI Assistant Access (Private Chats & Personas)'],
           ].map(([key, label]) => (
             <label key={key} className="flex items-center gap-2.5 text-sm cursor-pointer">
               <input
@@ -2744,6 +2769,7 @@ function TeamSection({ currentAdminId }) {
                   ['can_view_test_results', 'Test Results'],
                   ['can_view_data', 'Learner Data'],
                   ['can_create_admin', 'Admins'],
+                  ['can_use_ai', 'AI Access'],
                 ].map(([field, label]) => (
                   <button
                     key={field}

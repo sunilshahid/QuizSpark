@@ -31,8 +31,9 @@ const upload = multer({
   },
 });
 
+// Strict AI access gate: Super Admin always allowed; other admins require can_use_ai = TRUE
 router.use(requireAdmin);
-router.use(requirePermission('can_upload'));
+router.use(requirePermission('can_use_ai'));
 
 function isAiConfigured() {
   return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
@@ -47,20 +48,44 @@ async function listModels() {
   return result.rows;
 }
 
+async function listPersonasForAdmin(adminId) {
+  const result = await pool.query(
+    `SELECT id, admin_id, name, description, system_prompt, default_model, is_system, created_at
+     FROM ai_personas
+     WHERE is_system = TRUE OR admin_id = $1
+     ORDER BY is_system DESC, id ASC`,
+    [adminId]
+  );
+  return result.rows;
+}
+
 // GET /api/ai/status
-router.get('/status', async (_req, res, next) => {
+router.get('/status', async (req, res, next) => {
   try {
-    const models = await listModels();
+    const [models, personas] = await Promise.all([
+      listModels(),
+      listPersonasForAdmin(req.admin.id),
+    ]);
     res.json({
       configured: isAiConfigured(),
       models,
+      personas,
+      admin_profile: {
+        id: req.admin.id,
+        name: req.admin.name,
+        email: req.admin.email,
+        is_super_admin: req.admin.is_super_admin,
+        ai_about_me: req.admin.ai_about_me || '',
+      },
     });
   } catch (err) {
     next(err);
   }
 });
 
-// GET /api/ai/models
+// ============================================================================
+// MODELS
+// ============================================================================
 router.get('/models', async (_req, res, next) => {
   try {
     const models = await listModels();
@@ -70,7 +95,6 @@ router.get('/models', async (_req, res, next) => {
   }
 });
 
-// POST /api/ai/models
 router.post('/models', async (req, res, next) => {
   try {
     const modelId = String(req.body.model_id || '').trim();
@@ -96,7 +120,6 @@ router.post('/models', async (req, res, next) => {
   }
 });
 
-// DELETE /api/ai/models/:id
 router.delete('/models/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
@@ -128,7 +151,241 @@ router.delete('/models/:id', async (req, res, next) => {
   }
 });
 
-// POST /api/ai/chat (supports chat, images, and PDFs)
+// ============================================================================
+// PERSONAS (Built-in QuizSpark AI + custom admin personas)
+// ============================================================================
+router.get('/personas', async (req, res, next) => {
+  try {
+    const personas = await listPersonasForAdmin(req.admin.id);
+    res.json({ personas });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/personas', async (req, res, next) => {
+  try {
+    const name = String(req.body.name || '').trim().slice(0, 120);
+    const description = String(req.body.description || '').trim().slice(0, 240);
+    const systemPrompt = String(req.body.system_prompt || '').trim().slice(0, 8000);
+    const defaultModel = String(req.body.default_model || '').trim().slice(0, 120);
+
+    if (!name) {
+      return res.status(400).json({ error: 'Persona name is required.' });
+    }
+
+    const { rows } = await pool.query(
+      `INSERT INTO ai_personas (admin_id, name, description, system_prompt, default_model, is_system)
+       VALUES ($1, $2, $3, $4, $5, FALSE)
+       RETURNING id, admin_id, name, description, system_prompt, default_model, is_system, created_at`,
+      [req.admin.id, name, description, systemPrompt, defaultModel]
+    );
+    res.status(201).json({ persona: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/personas/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await pool.query('SELECT id, admin_id, is_system FROM ai_personas WHERE id = $1', [id]);
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Persona not found.' });
+    const row = existing.rows[0];
+    if (row.is_system && !req.admin.is_super_admin) {
+      return res.status(403).json({ error: 'Only Super Admin can edit the default persona.' });
+    }
+    if (!row.is_system && row.admin_id !== req.admin.id) {
+      return res.status(403).json({ error: 'Cannot edit another admin persona.' });
+    }
+
+    const name = String(req.body.name || '').trim().slice(0, 120);
+    const description = String(req.body.description || '').trim().slice(0, 240);
+    const systemPrompt = String(req.body.system_prompt || '').trim().slice(0, 8000);
+    const defaultModel = String(req.body.default_model || '').trim().slice(0, 120);
+
+    if (!name) return res.status(400).json({ error: 'Persona name is required.' });
+
+    const { rows } = await pool.query(
+      `UPDATE ai_personas
+       SET name = $1, description = $2, system_prompt = $3, default_model = $4
+       WHERE id = $5
+       RETURNING id, admin_id, name, description, system_prompt, default_model, is_system, created_at`,
+      [name, description, systemPrompt, defaultModel, id]
+    );
+    res.json({ persona: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/personas/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await pool.query('SELECT id, admin_id, is_system FROM ai_personas WHERE id = $1', [id]);
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Persona not found.' });
+    const row = existing.rows[0];
+    if (row.is_system) {
+      return res.status(400).json({ error: 'The built-in QuizSpark AI persona cannot be deleted.' });
+    }
+    if (row.admin_id !== req.admin.id) {
+      return res.status(403).json({ error: 'Cannot delete another admin persona.' });
+    }
+
+    await pool.query('DELETE FROM ai_personas WHERE id = $1', [id]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// SAVED CHATS (Private per admin_id)
+// ============================================================================
+router.get('/chats', async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT c.id, c.title, c.persona_id, COALESCE(p.name, 'QuizSpark AI') AS persona_name,
+              c.model_id, c.created_at, c.updated_at,
+              (SELECT COUNT(*)::int FROM ai_chat_messages m WHERE m.chat_id = c.id) AS message_count
+       FROM ai_chats c
+       LEFT JOIN ai_personas p ON p.id = c.persona_id
+       WHERE c.admin_id = $1
+       ORDER BY c.updated_at DESC
+       LIMIT 100`,
+      [req.admin.id]
+    );
+    res.json({ chats: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/chats/:id', async (req, res, next) => {
+  try {
+    const chatId = Number(req.params.id);
+    const chatRes = await pool.query(
+      `SELECT c.id, c.title, c.persona_id, COALESCE(p.name, 'QuizSpark AI') AS persona_name,
+              c.model_id, c.created_at, c.updated_at
+       FROM ai_chats c
+       LEFT JOIN ai_personas p ON p.id = c.persona_id
+       WHERE c.id = $1 AND c.admin_id = $2`,
+      [chatId, req.admin.id]
+    );
+    if (chatRes.rows.length === 0) return res.status(404).json({ error: 'Chat not found.' });
+
+    const msgRes = await pool.query(
+      `SELECT id, role, content, model_id, mode, attachments, mcqs,
+              input_tokens, output_tokens, total_tokens, created_at
+       FROM ai_chat_messages
+       WHERE chat_id = $1
+       ORDER BY id ASC`,
+      [chatId]
+    );
+
+    res.json({
+      chat: chatRes.rows[0],
+      messages: msgRes.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/chats/:id', async (req, res, next) => {
+  try {
+    const chatId = Number(req.params.id);
+    const title = req.body.title !== undefined ? String(req.body.title || '').trim().slice(0, 200) : undefined;
+    const personaId = req.body.persona_id !== undefined ? (req.body.persona_id ? Number(req.body.persona_id) : null) : undefined;
+
+    const existing = await pool.query('SELECT id, title, persona_id FROM ai_chats WHERE id = $1 AND admin_id = $2', [chatId, req.admin.id]);
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Chat not found.' });
+
+    const nextTitle = title !== undefined && title.length > 0 ? title : existing.rows[0].title;
+    const nextPersonaId = personaId !== undefined ? personaId : existing.rows[0].persona_id;
+
+    const { rows } = await pool.query(
+      `UPDATE ai_chats SET title = $1, persona_id = $2, updated_at = NOW()
+       WHERE id = $3 AND admin_id = $4
+       RETURNING id, title, persona_id, model_id, created_at, updated_at`,
+      [nextTitle, nextPersonaId, chatId, req.admin.id]
+    );
+    res.json({ chat: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/chats/:id', async (req, res, next) => {
+  try {
+    const chatId = Number(req.params.id);
+    const del = await pool.query('DELETE FROM ai_chats WHERE id = $1 AND admin_id = $2 RETURNING id', [chatId, req.admin.id]);
+    if (del.rows.length === 0) return res.status(404).json({ error: 'Chat not found.' });
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// TOKEN USAGE ANALYTICS (Private per admin_id)
+// ============================================================================
+router.get('/usage', async (req, res, next) => {
+  try {
+    const [summaryRes, byModelRes] = await Promise.all([
+      pool.query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN m.created_at >= CURRENT_DATE THEN m.input_tokens ELSE 0 END), 0)::int AS today_input,
+           COALESCE(SUM(CASE WHEN m.created_at >= CURRENT_DATE THEN m.output_tokens ELSE 0 END), 0)::int AS today_output,
+           COALESCE(SUM(CASE WHEN m.created_at >= CURRENT_DATE THEN m.total_tokens ELSE 0 END), 0)::int AS today_total,
+           COALESCE(SUM(CASE WHEN m.created_at >= NOW() - INTERVAL '30 days' THEN m.input_tokens ELSE 0 END), 0)::int AS month_input,
+           COALESCE(SUM(CASE WHEN m.created_at >= NOW() - INTERVAL '30 days' THEN m.output_tokens ELSE 0 END), 0)::int AS month_output,
+           COALESCE(SUM(CASE WHEN m.created_at >= NOW() - INTERVAL '30 days' THEN m.total_tokens ELSE 0 END), 0)::int AS month_total,
+           COALESCE(SUM(m.input_tokens), 0)::int AS all_input,
+           COALESCE(SUM(m.output_tokens), 0)::int AS all_output,
+           COALESCE(SUM(m.total_tokens), 0)::int AS all_total,
+           COUNT(*) FILTER (WHERE m.role = 'model')::int AS total_replies
+         FROM ai_chat_messages m
+         JOIN ai_chats c ON c.id = m.chat_id
+         WHERE c.admin_id = $1`,
+        [req.admin.id]
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(NULLIF(m.model_id, ''), 'unknown') AS model_id,
+           COUNT(*)::int AS replies,
+           COALESCE(SUM(m.input_tokens), 0)::int AS input_tokens,
+           COALESCE(SUM(m.output_tokens), 0)::int AS output_tokens,
+           COALESCE(SUM(m.total_tokens), 0)::int AS total_tokens
+         FROM ai_chat_messages m
+         JOIN ai_chats c ON c.id = m.chat_id
+         WHERE c.admin_id = $1 AND m.role = 'model'
+         GROUP BY COALESCE(NULLIF(m.model_id, ''), 'unknown')
+         ORDER BY total_tokens DESC`,
+        [req.admin.id]
+      ),
+    ]);
+
+    const s = summaryRes.rows[0] || {};
+    res.json({
+      today: { input_tokens: s.today_input || 0, output_tokens: s.today_output || 0, total_tokens: s.today_total || 0 },
+      last_30_days: { input_tokens: s.month_input || 0, output_tokens: s.month_output || 0, total_tokens: s.month_total || 0 },
+      all_time: {
+        input_tokens: s.all_input || 0,
+        output_tokens: s.all_output || 0,
+        total_tokens: s.all_total || 0,
+        total_replies: s.total_replies || 0,
+      },
+      by_model: byModelRes.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// POST /api/ai/chat (Persisted chats, Personas, Token Usage, Images & PDFs)
+// ============================================================================
 router.post('/chat', upload.array('files', 5), async (req, res, next) => {
   try {
     if (!isAiConfigured()) {
@@ -145,38 +402,71 @@ router.post('/chat', upload.array('files', 5), async (req, res, next) => {
       return res.status(400).json({ error: 'Enter a message or attach an image/PDF.' });
     }
 
-    const availableModels = await listModels();
+    const [availableModels, availablePersonas] = await Promise.all([
+      listModels(),
+      listPersonasForAdmin(req.admin.id),
+    ]);
+
+    const requestedPersonaId = req.body.persona_id ? Number(req.body.persona_id) : null;
+    const defaultPersona = availablePersonas.find((p) => p.is_system) || availablePersonas[0] || null;
+    const activePersona =
+      (requestedPersonaId && availablePersonas.find((p) => p.id === requestedPersonaId)) || defaultPersona;
+
     const requestedModel = String(req.body.model || '').trim();
     const fallbackModel =
+      activePersona?.default_model ||
       availableModels.find((m) => m.is_default)?.model_id ||
       availableModels[0]?.model_id ||
       'gemini-4-hydrogen';
     const selectedModel = requestedModel || fallbackModel;
 
-    let history = [];
-    if (req.body.history) {
-      try {
-        const parsedHistory = JSON.parse(req.body.history);
-        if (Array.isArray(parsedHistory)) {
-          history = parsedHistory
-            .slice(-16)
-            .filter(
-              (turn) =>
-                turn &&
-                (turn.role === 'user' || turn.role === 'model') &&
-                typeof turn.text === 'string' &&
-                turn.text.trim().length > 0
-            )
-            .map((turn) => ({
-              role: turn.role,
-              parts: [{ text: turn.text.trim() }],
-            }));
-        }
-      } catch (_e) {
-        // Ignore malformed history JSON
+    // Resolve or auto-create persisted chat
+    let chatId = req.body.chat_id ? Number(req.body.chat_id) : null;
+    let chatTitle = 'New Chat';
+
+    if (chatId) {
+      const check = await pool.query('SELECT id, title FROM ai_chats WHERE id = $1 AND admin_id = $2', [chatId, req.admin.id]);
+      if (check.rows.length === 0) {
+        chatId = null;
+      } else {
+        chatTitle = check.rows[0].title;
       }
     }
 
+    if (!chatId) {
+      const seedTitle = (message || files.map((f) => f.originalname).join(', ') || 'New Chat')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 72);
+      chatTitle = seedTitle.length === 72 ? `${seedTitle}…` : seedTitle;
+      const created = await pool.query(
+        `INSERT INTO ai_chats (admin_id, title, persona_id, model_id)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, title`,
+        [req.admin.id, chatTitle, activePersona ? activePersona.id : null, selectedModel]
+      );
+      chatId = created.rows[0].id;
+      chatTitle = created.rows[0].title;
+    }
+
+    // Load recent server-side history for this chat
+    const prevMsgsRes = await pool.query(
+      `SELECT role, content
+       FROM ai_chat_messages
+       WHERE chat_id = $1 AND TRIM(content) <> ''
+       ORDER BY id DESC
+       LIMIT 16`,
+      [chatId]
+    );
+    const history = prevMsgsRes.rows
+      .reverse()
+      .map((turn) => ({
+        role: turn.role,
+        parts: [{ text: turn.content }],
+      }));
+
+    // Build attachment metadata + Gemini inline parts
+    const attachmentMeta = files.map((f) => ({ name: f.originalname, type: f.mimetype, size: f.size }));
     const currentParts = [];
     for (const file of files) {
       if (file.mimetype === 'text/plain' || file.mimetype === 'text/markdown') {
@@ -193,13 +483,21 @@ router.post('/chat', upload.array('files', 5), async (req, res, next) => {
       }
     }
 
+    const userPromptDisplay =
+      message ||
+      (mode === 'extract_mcqs'
+        ? `Extract MCQs from ${files.map((f) => f.originalname).join(', ')}`
+        : `Analyze ${files.map((f) => f.originalname).join(', ')}`);
+
     if (mode === 'extract_mcqs') {
       const userContext = message ? `\nAdditional admin instructions: ${message}` : '';
       currentParts.push({
         text: `Analyze the attached document(s)/image(s) and instructions, and generate or extract multiple-choice questions (MCQs).
 Return ONLY a valid JSON array (no markdown fences, no extra commentary) where each item has:
 {
-  "chapter": "string (optional or infer from content)",
+  "book": "string (optional or infer from content)",
+  "unit": "string (optional or infer from content)",
+  "chapter": "string (optional — leave empty if not used)",
   "unit_topic": "string (optional or infer from content)",
   "question_text": "string",
   "option_a": "string",
@@ -218,16 +516,21 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
       });
     }
 
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
+    // Compose persona system prompt + optional admin about-me context
+    const personaPrompt =
+      (activePersona?.system_prompt || '').trim() ||
+      'You are QuizSpark AI, a helpful assistant. Reply naturally and concisely in clean Markdown.';
+    const aboutMe = (req.admin.ai_about_me || '').trim();
+    const combinedSystemPrompt = aboutMe
+      ? `${personaPrompt}\n\nUser context provided by the admin:\n${aboutMe}`
+      : personaPrompt;
 
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
     const contents = [...history, { role: 'user', parts: currentParts }];
     const config =
       mode === 'extract_mcqs'
         ? { responseMimeType: 'application/json' }
-        : {
-            systemInstruction:
-              'You are QuizSpark AI, a helpful study and content-creation assistant for QuizSpark admins. Give clear, structured Markdown responses using headings, bullet points, and bold key terms when appropriate.',
-          };
+        : { systemInstruction: combinedSystemPrompt };
 
     const response = await ai.models.generateContent({
       model: selectedModel,
@@ -236,6 +539,17 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
     });
 
     const rawText = (response.text || '').trim();
+    const usageMeta = response.usageMetadata || {};
+    const inputTokens = Number(usageMeta.promptTokenCount || 0);
+    const outputTokens = Number(usageMeta.candidatesTokenCount || 0);
+    const totalTokens = Number(usageMeta.totalTokenCount || inputTokens + outputTokens);
+
+    // Save user message first
+    await pool.query(
+      `INSERT INTO ai_chat_messages (chat_id, role, content, model_id, mode, attachments)
+       VALUES ($1, 'user', $2, $3, $4, $5::jsonb)`,
+      [chatId, userPromptDisplay, selectedModel, mode, JSON.stringify(attachmentMeta)]
+    );
 
     if (mode === 'extract_mcqs') {
       let parsed;
@@ -244,8 +558,10 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
         parsed = JSON.parse(cleaned);
       } catch (_e) {
         return res.status(422).json({
-          error: 'AI returned text that could not be parsed as MCQs. Try Switch to "Chat & Study" or clarify your prompt.',
+          error: 'AI returned text that could not be parsed as MCQs. Try Chat mode or clarify your prompt.',
           raw_reply: rawText,
+          chat_id: chatId,
+          chat_title: chatTitle,
         });
       }
 
@@ -253,6 +569,8 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
         return res.status(422).json({
           error: 'AI did not return an array of MCQs.',
           raw_reply: rawText,
+          chat_id: chatId,
+          chat_title: chatTitle,
         });
       }
 
@@ -260,6 +578,8 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
         const ans = String(row.correct_option || '').trim().toUpperCase();
         const item = {
           temp_id: `ai_chat_${Date.now()}_${idx}`,
+          book: String(row.book || '').trim(),
+          unit: String(row.unit || '').trim(),
           chapter: String(row.chapter || '').trim(),
           unit_topic: String(row.unit_topic || '').trim(),
           question_text: String(row.question_text || '').trim(),
@@ -275,18 +595,51 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
         return item;
       });
 
+      const replySummary = `Generated **${mcqs.length} MCQ${mcqs.length === 1 ? '' : 's'}** ready to review and save.`;
+
+      await pool.query(
+        `INSERT INTO ai_chat_messages (chat_id, role, content, model_id, mode, mcqs, input_tokens, output_tokens, total_tokens)
+         VALUES ($1, 'model', $2, $3, $4, $5::jsonb, $6, $7, $8)`,
+        [chatId, replySummary, selectedModel, mode, JSON.stringify(mcqs), inputTokens, outputTokens, totalTokens]
+      );
+      await pool.query(
+        `UPDATE ai_chats SET model_id = $1, persona_id = $2, updated_at = NOW() WHERE id = $3`,
+        [selectedModel, activePersona ? activePersona.id : null, chatId]
+      );
+
       return res.json({
+        chat_id: chatId,
+        chat_title: chatTitle,
+        persona_id: activePersona ? activePersona.id : null,
+        persona_name: activePersona ? activePersona.name : 'QuizSpark AI',
         model: selectedModel,
         mode,
-        reply: `Generated ${mcqs.length} MCQ${mcqs.length === 1 ? '' : 's'} ready to review and save.`,
+        reply: replySummary,
         mcqs,
+        usage: { input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens },
       });
     }
 
+    const finalReply = rawText || '(No response text returned)';
+    await pool.query(
+      `INSERT INTO ai_chat_messages (chat_id, role, content, model_id, mode, input_tokens, output_tokens, total_tokens)
+       VALUES ($1, 'model', $2, $3, $4, $5, $6, $7)`,
+      [chatId, finalReply, selectedModel, mode, inputTokens, outputTokens, totalTokens]
+    );
+    await pool.query(
+      `UPDATE ai_chats SET model_id = $1, persona_id = $2, updated_at = NOW() WHERE id = $3`,
+      [selectedModel, activePersona ? activePersona.id : null, chatId]
+    );
+
     res.json({
+      chat_id: chatId,
+      chat_title: chatTitle,
+      persona_id: activePersona ? activePersona.id : null,
+      persona_name: activePersona ? activePersona.name : 'QuizSpark AI',
       model: selectedModel,
       mode,
-      reply: rawText || '(No response text returned)',
+      reply: finalReply,
+      usage: { input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens },
     });
   } catch (err) {
     const status = err?.status || err?.statusCode || 500;

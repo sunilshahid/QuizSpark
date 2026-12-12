@@ -133,10 +133,21 @@ export const api = {
     request(`/admin/requests/${id}`, { method: 'PATCH', body: payload }),
   exportLearnersCsv: () => request('/admin/export-learners', { rawResponse: true }),
 
-  // Admin AI Assistant
+  // Admin AI Assistant (Saved Chats, Personas, Usage & Models)
   getAiStatus: () => request('/ai/status'),
   getAiModels: () => request('/ai/models'),
   addAiModel: (payload) => request('/ai/models', { method: 'POST', body: payload }),
   deleteAiModel: (id) => request(`/ai/models/${id}`, { method: 'DELETE' }),
+  getAiChats: () => request('/ai/chats'),
+  getAiChat: (id) => request(`/ai/chats/${id}`),
+  updateAiChat: (id, payload) => request(`/ai/chats/${id}`, { method: 'PATCH', body: payload }),
+  deleteAiChat: (id) => request(`/ai/chats/${id}`, { method: 'DELETE' }),
+  getAiPersonas: () => request('/ai/personas'),
+  createAiPersona: (payload) => request('/ai/personas', { method: 'POST', body: payload }),
+  updateAiPersona: (id, payload) => request(`/ai/personas/${id}`, { method: 'PUT', body: payload }),
+  deleteAiPersona: (id) => request(`/ai/personas/${id}`, { method: 'DELETE' }),
+  getAiUsage: () => request('/ai/usage'),
+  updateAdminAiProfile: (ai_about_me) => request('/auth/me/ai-profile', { method: 'PATCH', body: { ai_about_me } }),
   sendAiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
+  aiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
 };

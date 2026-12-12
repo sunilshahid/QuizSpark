@@ -400,6 +400,49 @@ async function initDb() {
         answered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_use_ai BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS ai_about_me TEXT NOT NULL DEFAULT '';
+      UPDATE admins SET can_use_ai = TRUE WHERE is_super_admin = TRUE AND can_use_ai = FALSE;
+
+      CREATE TABLE IF NOT EXISTS ai_personas (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER REFERENCES admins(id) ON DELETE CASCADE,
+        name VARCHAR(120) NOT NULL,
+        description VARCHAR(240) NOT NULL DEFAULT '',
+        system_prompt TEXT NOT NULL DEFAULT '',
+        default_model VARCHAR(120) NOT NULL DEFAULT '',
+        is_system BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_chats (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+        title VARCHAR(200) NOT NULL DEFAULT 'New Chat',
+        persona_id INTEGER REFERENCES ai_personas(id) ON DELETE SET NULL,
+        model_id VARCHAR(120) NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_chat_messages (
+        id SERIAL PRIMARY KEY,
+        chat_id INTEGER NOT NULL REFERENCES ai_chats(id) ON DELETE CASCADE,
+        role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'model')),
+        content TEXT NOT NULL DEFAULT '',
+        model_id VARCHAR(120) NOT NULL DEFAULT '',
+        mode VARCHAR(30) NOT NULL DEFAULT 'chat',
+        attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+        mcqs JSONB,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ai_chats_admin_updated ON ai_chats (admin_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_chat ON ai_chat_messages (chat_id, id ASC);
+
       CREATE TABLE IF NOT EXISTS ai_models (
         id SERIAL PRIMARY KEY,
         model_id VARCHAR(120) UNIQUE NOT NULL,
@@ -431,6 +474,17 @@ async function initDb() {
       CREATE INDEX IF NOT EXISTS idx_test_sessions_learner ON test_sessions (learner_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_test_sessions_published ON test_sessions (published_test_id, learner_id);
     `);
+
+    // Seed default built-in QuizSpark AI persona
+    const personaCheck = await client.query(`SELECT id FROM ai_personas WHERE is_system = TRUE LIMIT 1`);
+    if (personaCheck.rows.length === 0) {
+      await client.query(
+        `INSERT INTO ai_personas (admin_id, name, description, system_prompt, default_model, is_system)
+         VALUES (NULL, 'QuizSpark AI', 'Default concise assistant for study notes, MCQs, and general questions.',
+                 'You are QuizSpark AI, a sharp and helpful assistant. Respond naturally and directly in clean Markdown (headings, lists, bold, code blocks when helpful) without unnecessary boilerplate introductions.',
+                 '', TRUE)`
+      );
+    }
 
     // Seed default AI models (only Gemini 4 Hydrogen and Gemini 3.8 Flash by default)
     const aiModelCount = await client.query('SELECT COUNT(*)::int AS count FROM ai_models');
