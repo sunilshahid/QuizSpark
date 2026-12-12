@@ -104,6 +104,8 @@ export const api = {
   getTaxonomy: () => request('/mcqs/taxonomy'),
   addTaxonomy: (payload) => request('/mcqs/taxonomy', { method: 'POST', body: payload }),
   deleteTaxonomy: (id) => request(`/mcqs/taxonomy/${id}`, { method: 'DELETE' }),
+  deleteTaxonomyItem: (payload) => request('/mcqs/taxonomy/delete', { method: 'POST', body: payload }),
+  clearDummyData: () => request('/mcqs/clear-dummy', { method: 'POST' }),
 
   // Admin Uploader, Drafts & Bank Management
   parseTextMcqs: (payload) => request('/mcqs/parse-text', { method: 'POST', body: payload }),

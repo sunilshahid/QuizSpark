@@ -189,12 +189,12 @@ export default function ProgressPage({ learner }) {
         </div>
       )}
 
-      {/* Chapter Mastery & Recent Tests */}
+      {/* Unit / Chapter Mastery & Recent Tests */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6">
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 mb-4">
             <TrendingUp className="w-5 h-5 text-indigo-500 shrink-0" />
-            Chapter-Wise Mastery
+            Unit / Unit / Chapter Mastery
           </h2>
           {chapters.length === 0 ? (
             <p className="text-sm text-slate-500">

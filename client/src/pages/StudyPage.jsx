@@ -296,13 +296,15 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
       setStreak(res.current_streak);
 
       if (res.is_correct) {
-        setSessionRunStreak((r) => {
-          const next = r + 1;
-          setMaxSessionStreak((m) => Math.max(m, next));
-          return next;
-        });
+        const nextRun = sessionRunStreak + 1;
+        setSessionRunStreak(nextRun);
+        setMaxSessionStreak((m) => Math.max(m, nextRun));
+        if (isStreakMilestone(nextRun)) {
+          setCelebrationStreak(nextRun);
+        }
       } else {
         setSessionRunStreak(0);
+        setCelebrationStreak(null);
       }
 
       if (learner && onUpdateLearner) {
@@ -311,10 +313,6 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
           current_streak: res.current_streak,
           best_streak: res.best_streak,
         });
-      }
-
-      if (res.is_correct && isStreakMilestone(res.current_streak)) {
-        setCelebrationStreak(res.current_streak);
       }
     } catch (err) {
       alert(err.message);
@@ -708,69 +706,77 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Book</label>
-              <select
-                value={book}
-                onChange={(e) => setBook(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
-              >
-                <option value="ALL">All Books</option>
-                {meta.books.map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name} ({b.count})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {meta.books.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Book</label>
+                <select
+                  value={book}
+                  onChange={(e) => setBook(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
+                >
+                  <option value="ALL">All Books</option>
+                  {meta.books.map((b) => (
+                    <option key={b.name} value={b.name}>
+                      {b.name} ({b.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Unit</label>
-              <select
-                value={unit}
-                onChange={(e) => setUnit(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
-              >
-                <option value="ALL">All Units</option>
-                {meta.units.map((u) => (
-                  <option key={u.name} value={u.name}>
-                    {u.name} ({u.count})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {meta.units.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Unit</label>
+                <select
+                  value={unit}
+                  onChange={(e) => setUnit(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
+                >
+                  <option value="ALL">All Units</option>
+                  {meta.units.map((u) => (
+                    <option key={u.name} value={u.name}>
+                      {u.name} ({u.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Chapter</label>
-              <select
-                value={chapter}
-                onChange={(e) => setChapter(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
-              >
-                <option value="ALL">All Chapters</option>
-                {meta.chapters.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name} ({c.count})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {meta.chapters.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Chapter</label>
+                <select
+                  value={chapter}
+                  onChange={(e) => setChapter(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
+                >
+                  <option value="ALL">All Chapters</option>
+                  {meta.chapters.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name} ({c.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Topic</label>
-              <select
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
-              >
-                <option value="ALL">All Topics</option>
-                {meta.topics.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name} ({t.count})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {meta.topics.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Topic</label>
+                <select
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-medium"
+                >
+                  <option value="ALL">All Topics</option>
+                  {meta.topics.map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {t.name} ({t.count})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div>
@@ -1088,7 +1094,7 @@ export default function StudyPage({ learner, onUpdateLearner, onFocusModeChange 
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-lg bg-orange-50 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-900 px-2.5 py-1 text-xs font-bold text-orange-600 dark:text-orange-300">
                     <Flame className="w-3.5 h-3.5 shrink-0" />
-                    {streak}
+                    {sessionRunStreak}
                   </span>
                 </>
               ) : (

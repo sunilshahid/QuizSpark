@@ -320,10 +320,10 @@ async function initDb() {
 
       CREATE TABLE IF NOT EXISTS mcqs (
         id SERIAL PRIMARY KEY,
-        book VARCHAR(200) NOT NULL DEFAULT 'General Book',
-        unit VARCHAR(200) NOT NULL DEFAULT 'General Unit',
-        chapter VARCHAR(200) NOT NULL,
-        unit_topic VARCHAR(200) NOT NULL DEFAULT 'General',
+        book VARCHAR(200) NOT NULL DEFAULT '',
+        unit VARCHAR(200) NOT NULL DEFAULT '',
+        chapter VARCHAR(200) NOT NULL DEFAULT '',
+        unit_topic VARCHAR(200) NOT NULL DEFAULT '',
         question_text TEXT NOT NULL,
         option_a TEXT NOT NULL,
         option_b TEXT NOT NULL,
@@ -338,8 +338,17 @@ async function initDb() {
       );
 
       -- Safe schema upgrade for existing databases created before book/unit columns
-      ALTER TABLE mcqs ADD COLUMN IF NOT EXISTS book VARCHAR(200) NOT NULL DEFAULT 'General Book';
-      ALTER TABLE mcqs ADD COLUMN IF NOT EXISTS unit VARCHAR(200) NOT NULL DEFAULT 'General Unit';
+      ALTER TABLE mcqs ADD COLUMN IF NOT EXISTS book VARCHAR(200) NOT NULL DEFAULT '';
+      ALTER TABLE mcqs ADD COLUMN IF NOT EXISTS unit VARCHAR(200) NOT NULL DEFAULT '';
+      ALTER TABLE mcqs ALTER COLUMN book SET DEFAULT '';
+      ALTER TABLE mcqs ALTER COLUMN unit SET DEFAULT '';
+      ALTER TABLE mcqs ALTER COLUMN chapter SET DEFAULT '';
+      ALTER TABLE mcqs ALTER COLUMN unit_topic SET DEFAULT '';
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key VARCHAR(100) PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT ''
+      );
 
       -- Flexible taxonomy table so admins can add unlimited Books, Units, Chapters, Topics, and Tags
       CREATE TABLE IF NOT EXISTS taxonomy (
@@ -472,9 +481,10 @@ async function initDb() {
       console.log(`[DB] Seeded default Super Admin: ${defaultEmail}`);
     }
 
-    // Seed sample MCQs if table is empty
+    // Seed sample MCQs ONLY on first-ever initialization (never re-seed after admin deletes them)
+    const seedFlag = await client.query(`SELECT value FROM app_settings WHERE key = 'initial_seed_done'`);
     const mcqCheck = await client.query('SELECT COUNT(*)::int AS count FROM mcqs');
-    if (mcqCheck.rows[0].count === 0) {
+    if (seedFlag.rows.length === 0 && mcqCheck.rows[0].count === 0) {
       for (const m of SEED_MCQS) {
         await client.query(
           `INSERT INTO mcqs
@@ -497,8 +507,14 @@ async function initDb() {
           ]
         );
       }
+      await client.query(
+        `INSERT INTO app_settings (key, value) VALUES ('initial_seed_done', 'true') ON CONFLICT (key) DO NOTHING`
+      );
       console.log(`[DB] Seeded ${SEED_MCQS.length} sample MCQs across 3 books/chapters.`);
     } else {
+      await client.query(
+        `INSERT INTO app_settings (key, value) VALUES ('initial_seed_done', 'true') ON CONFLICT (key) DO NOTHING`
+      );
       // Backfill existing seed rows if they still have 'General Book'
       await client.query(`
         UPDATE mcqs SET book = 'World Studies Vol. 1', unit = 'Unit 1: Physical Earth'

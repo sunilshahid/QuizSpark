@@ -295,12 +295,12 @@ router.get('/progress', async (req, res, next) => {
            ORDER BY mcq_id, answered_at DESC, id DESC
          )
          SELECT
-           COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book) AS chapter,
+           COALESCE(NULLIF(TRIM(m.chapter), ''), NULLIF(TRIM(m.unit), ''), NULLIF(TRIM(m.book), ''), 'General') AS chapter,
            COUNT(*)::int AS attempted,
            COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
          FROM latest_answers la
          JOIN mcqs m ON m.id = la.mcq_id
-         GROUP BY COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book)
+         GROUP BY COALESCE(NULLIF(TRIM(m.chapter), ''), NULLIF(TRIM(m.unit), ''), NULLIF(TRIM(m.book), ''), 'General')
          ORDER BY attempted DESC, chapter ASC`,
         [learner.id]
       ),
@@ -312,13 +312,13 @@ router.get('/progress', async (req, res, next) => {
            ORDER BY mcq_id, answered_at DESC, id DESC
          )
          SELECT
-           COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book) AS chapter,
+           COALESCE(NULLIF(TRIM(m.chapter), ''), NULLIF(TRIM(m.unit), ''), NULLIF(TRIM(m.book), ''), 'General') AS chapter,
            COALESCE(NULLIF(m.unit_topic, ''), 'General') AS unit_topic,
            COUNT(*)::int AS attempted,
            COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::int AS right_count
          FROM latest_answers la
          JOIN mcqs m ON m.id = la.mcq_id
-         GROUP BY COALESCE(NULLIF(m.chapter, ''), NULLIF(m.unit, ''), m.book), COALESCE(NULLIF(m.unit_topic, ''), 'General')
+         GROUP BY COALESCE(NULLIF(TRIM(m.chapter), ''), NULLIF(TRIM(m.unit), ''), NULLIF(TRIM(m.book), ''), 'General'), COALESCE(NULLIF(m.unit_topic, ''), 'General')
          ORDER BY (COALESCE(SUM(CASE WHEN la.is_correct THEN 1 ELSE 0 END), 0)::float / COUNT(*)) ASC, COUNT(*) DESC`,
         [learner.id]
       ),

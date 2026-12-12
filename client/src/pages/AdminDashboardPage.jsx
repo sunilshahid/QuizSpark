@@ -1145,13 +1145,18 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
  * ========================================================================== */
 function CategoriesSection({ onChanged }) {
   const [items, setItems] = useState([]);
+  const [hasDummyData, setHasDummyData] = useState(false);
+  const [dummyCount, setDummyCount] = useState(0);
   const [kind, setKind] = useState('book');
   const [name, setName] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function load() {
     const res = await api.getTaxonomy();
     setItems(res.items || []);
+    setHasDummyData(Boolean(res.has_dummy_data));
+    setDummyCount(res.dummy_count || 0);
   }
 
   useEffect(() => {
@@ -1168,32 +1173,100 @@ function CategoriesSection({ onChanged }) {
     onChanged?.();
   }
 
-  async function handleDelete(id) {
-    await api.deleteTaxonomy(id);
-    await load();
-    onChanged?.();
+  async function handleDeleteItem(item) {
+    let deleteMcqs = false;
+    if (item.mcq_count > 0 && item.kind !== 'tag') {
+      const choice = window.confirm(
+        `"${item.name}" is used by ${item.mcq_count} MCQ(s).\n\nClick OK to ALSO delete those ${item.mcq_count} MCQ(s), or Cancel to abort.`
+      );
+      if (!choice) {
+        const justClear = window.confirm(
+          `Want to keep the ${item.mcq_count} MCQ(s) and just clear "${item.name}" from them instead?`
+        );
+        if (!justClear) return;
+        deleteMcqs = false;
+      } else {
+        deleteMcqs = true;
+      }
+    } else if (!window.confirm(`Delete ${item.kind} "${item.name}"?`)) {
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await api.deleteTaxonomyItem({ kind: item.kind, name: item.name, delete_mcqs: deleteMcqs });
+      setStatusMsg(
+        deleteMcqs
+          ? `Deleted "${item.name}" and its MCQs.`
+          : `Removed "${item.name}".`
+      );
+      await load();
+      onChanged?.();
+    } catch (err) {
+      alert(err.message || 'Failed to delete item.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearDummy() {
+    if (!window.confirm(`Delete all ${dummyCount} sample/dummy MCQs and their dummy books/units/chapters? They will never be re-seeded.`)) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.clearDummyData();
+      setStatusMsg(`Cleared ${res.deleted_mcqs || 0} sample/dummy MCQs!`);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      alert(err.message || 'Failed to clear dummy data.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   const kinds = [
     { id: 'book', label: 'Books' },
     { id: 'unit', label: 'Units' },
-    { id: 'chapter', label: 'Chapters' },
+    { id: 'chapter', label: 'Chapters (Optional)' },
     { id: 'topic', label: 'Topics' },
     { id: 'tag', label: 'Tags' },
   ];
 
   return (
     <div className="space-y-5">
+      {hasDummyData && (
+        <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+              Sample / Dummy Data Detected ({dummyCount} MCQs)
+            </h3>
+            <p className="text-xs text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+              Remove all starter books, units, chapters, and sample questions in one click before adding your own syllabus.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleClearDummy}
+            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-semibold px-4 py-2 text-xs sm:text-sm transition"
+          >
+            <Trash2 className="w-4 h-4 shrink-0" /> Clear All Sample Data
+          </button>
+        </div>
+      )}
+
       <form
         onSubmit={handleAdd}
         className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
       >
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Add Custom Book, Unit, Chapter, Topic, or Tag
+            Manage Books, Units, Chapters, Topics & Tags
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Create as many categories and tags as you want—they immediately appear across the app.
+            Add or delete any category. Empty levels (such as Chapters if unused) are automatically hidden from students on Web and Android.
           </p>
         </div>
 
@@ -1204,7 +1277,7 @@ function CategoriesSection({ onChanged }) {
             className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-semibold"
           >
             {kinds.map((k) => (
-              <option key={k.id} value={k.id}>{k.label.slice(0, -1)}</option>
+              <option key={k.id} value={k.id}>{k.id.charAt(0).toUpperCase() + k.id.slice(1)}</option>
             ))}
           </select>
 
@@ -1218,7 +1291,8 @@ function CategoriesSection({ onChanged }) {
 
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-5 py-2.5 text-sm transition"
+            disabled={busy}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-5 py-2.5 text-sm transition"
           >
             <Plus className="w-4 h-4 shrink-0" /> Add
           </button>
@@ -1235,13 +1309,27 @@ function CategoriesSection({ onChanged }) {
                 {k.label} ({list.length})
               </h3>
               {list.length === 0 ? (
-                <p className="text-xs text-slate-400">No custom {k.label.toLowerCase()} added yet.</p>
+                <p className="text-xs text-slate-400">None added — hidden from student filters.</p>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {list.map((item) => (
-                    <span key={item.id} className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <span
+                      key={`${item.kind}-${item.name}`}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
                       <span>{item.name}</span>
-                      <button type="button" onClick={() => handleDelete(item.id)} className="text-slate-400 hover:text-rose-500">
+                      {item.mcq_count > 0 && (
+                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                          ({item.mcq_count})
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleDeleteItem(item)}
+                        title={`Delete ${item.name}`}
+                        className="text-slate-400 hover:text-rose-500 transition"
+                      >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </span>

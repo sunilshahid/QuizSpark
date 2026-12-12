@@ -569,11 +569,12 @@ router.post('/:id/submit', async (req, res, next) => {
         [sessionId, learner.id, mcq.id, selected, isCorrect]
       );
 
-      if (!chapterStats[mcq.chapter]) {
-        chapterStats[mcq.chapter] = { chapter: mcq.chapter, total: 0, right: 0 };
+      const groupLabel = (mcq.chapter || '').trim() || (mcq.unit || '').trim() || (mcq.book || '').trim() || 'General';
+      if (!chapterStats[groupLabel]) {
+        chapterStats[groupLabel] = { chapter: groupLabel, total: 0, right: 0 };
       }
-      chapterStats[mcq.chapter].total++;
-      if (isCorrect) chapterStats[mcq.chapter].right++;
+      chapterStats[groupLabel].total++;
+      if (isCorrect) chapterStats[groupLabel].right++;
 
       review.push({
         ...mcq,

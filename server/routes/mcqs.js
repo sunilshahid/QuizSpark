@@ -68,14 +68,15 @@ function buildFilterWhere({ book, unit, chapter, unit_topic, tags, excludeIds = 
 // GET /api/mcqs/meta — Books, Units, Chapters, Topics, Tags (merged from DB + Admin Taxonomy)
 router.get('/meta', async (_req, res, next) => {
   try {
-    const [totalRes, booksRes, unitsRes, chaptersRes, topicsRes, mcqTagsRes, taxRes] = await Promise.all([
+    const [totalRes, booksRes, unitsRes, chaptersRes, topicsRes, mcqTagsRes, taxRes, dummyRes] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS total FROM mcqs WHERE status = 'published'`),
-      pool.query(`SELECT book AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND book <> '' GROUP BY book ORDER BY book ASC`),
-      pool.query(`SELECT unit AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND unit <> '' GROUP BY unit ORDER BY unit ASC`),
-      pool.query(`SELECT chapter AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND chapter <> '' GROUP BY chapter ORDER BY chapter ASC`),
-      pool.query(`SELECT unit_topic AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND unit_topic <> '' GROUP BY unit_topic ORDER BY unit_topic ASC`),
+      pool.query(`SELECT book AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND TRIM(book) <> '' GROUP BY book ORDER BY book ASC`),
+      pool.query(`SELECT unit AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND TRIM(unit) <> '' GROUP BY unit ORDER BY unit ASC`),
+      pool.query(`SELECT chapter AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND TRIM(chapter) <> '' GROUP BY chapter ORDER BY chapter ASC`),
+      pool.query(`SELECT unit_topic AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND TRIM(unit_topic) <> '' GROUP BY unit_topic ORDER BY unit_topic ASC`),
       pool.query(`SELECT DISTINCT UNNEST(tags) AS name FROM mcqs WHERE status = 'published' ORDER BY name ASC`),
       pool.query(`SELECT id, kind, name FROM taxonomy ORDER BY kind ASC, name ASC`),
+      pool.query(`SELECT COUNT(*)::int AS cnt FROM mcqs WHERE book IN ('World Studies Vol. 1', 'Core Sciences Vol. 1', 'Computing Handbook')`),
     ]);
 
     const mergeWithTaxonomy = (countsRows, kind) => {
@@ -102,6 +103,7 @@ router.get('/meta', async (_req, res, next) => {
       topics: mergeWithTaxonomy(topicsRes.rows, 'topic'),
       tags: [...tagSet].sort((a, b) => a.localeCompare(b)),
       taxonomy: taxRes.rows,
+      has_dummy_data: (dummyRes.rows[0]?.cnt || 0) > 0,
       ai_prompt: AI_GENERATION_PROMPT,
       ai_extractor_enabled: Boolean(process.env.GEMINI_API_KEY),
     });
@@ -251,8 +253,61 @@ router.post('/practice/answer', async (req, res, next) => {
 // ADMIN TAXONOMY MANAGEMENT (Unlimited Books, Units, Chapters, Topics, Tags)
 router.get('/taxonomy', requireAdmin, requireAnyPermission('can_upload', 'can_manage_bank'), async (_req, res, next) => {
   try {
-    const { rows } = await pool.query('SELECT id, kind, name, created_at FROM taxonomy ORDER BY kind ASC, name ASC');
-    res.json({ items: rows });
+    const [taxRes, booksRes, unitsRes, chaptersRes, topicsRes, tagsRes, dummyRes] = await Promise.all([
+      pool.query('SELECT id, kind, name, created_at FROM taxonomy ORDER BY kind ASC, name ASC'),
+      pool.query(`SELECT book AS name, COUNT(*)::int AS mcq_count FROM mcqs WHERE TRIM(book) <> '' GROUP BY book`),
+      pool.query(`SELECT unit AS name, COUNT(*)::int AS mcq_count FROM mcqs WHERE TRIM(unit) <> '' GROUP BY unit`),
+      pool.query(`SELECT chapter AS name, COUNT(*)::int AS mcq_count FROM mcqs WHERE TRIM(chapter) <> '' GROUP BY chapter`),
+      pool.query(`SELECT unit_topic AS name, COUNT(*)::int AS mcq_count FROM mcqs WHERE TRIM(unit_topic) <> '' GROUP BY unit_topic`),
+      pool.query(`SELECT t AS name, COUNT(*)::int AS mcq_count FROM mcqs, UNNEST(tags) AS t WHERE TRIM(t) <> '' GROUP BY t`),
+      pool.query(`SELECT COUNT(*)::int AS cnt FROM mcqs WHERE book IN ('World Studies Vol. 1', 'Core Sciences Vol. 1', 'Computing Handbook')`),
+    ]);
+
+    const mcqCountsByKind = {
+      book: new Map(booksRes.rows.map((r) => [r.name, r.mcq_count])),
+      unit: new Map(unitsRes.rows.map((r) => [r.name, r.mcq_count])),
+      chapter: new Map(chaptersRes.rows.map((r) => [r.name, r.mcq_count])),
+      topic: new Map(topicsRes.rows.map((r) => [r.name, r.mcq_count])),
+      tag: new Map(tagsRes.rows.map((r) => [r.name, r.mcq_count])),
+    };
+
+    const merged = [];
+    const seen = new Set();
+
+    for (const row of taxRes.rows) {
+      const key = `${row.kind}::${row.name}`;
+      seen.add(key);
+      merged.push({
+        id: row.id,
+        kind: row.kind,
+        name: row.name,
+        mcq_count: mcqCountsByKind[row.kind]?.get(row.name) || 0,
+        created_at: row.created_at,
+      });
+    }
+
+    for (const [kind, map] of Object.entries(mcqCountsByKind)) {
+      for (const [name, mcq_count] of map.entries()) {
+        const key = `${kind}::${name}`;
+        if (!seen.has(key)) {
+          merged.push({
+            id: null,
+            kind,
+            name,
+            mcq_count,
+            created_at: null,
+          });
+        }
+      }
+    }
+
+    merged.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+
+    res.json({
+      items: merged,
+      has_dummy_data: (dummyRes.rows[0]?.cnt || 0) > 0,
+      dummy_count: dummyRes.rows[0]?.cnt || 0,
+    });
   } catch (err) {
     next(err);
   }
@@ -279,9 +334,92 @@ router.post('/taxonomy', requireAdmin, requirePermission('can_manage_bank'), asy
   }
 });
 
+// Delete any Book, Unit, Chapter, Topic, or Tag (whether in taxonomy table, on MCQs, or both)
+router.post('/taxonomy/delete', requireAdmin, requirePermission('can_manage_bank'), async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const { kind, name, delete_mcqs = false } = req.body || {};
+    const colMap = {
+      book: 'book',
+      unit: 'unit',
+      chapter: 'chapter',
+      topic: 'unit_topic',
+    };
+    const cleanName = String(name || '').trim();
+    if (!['book', 'unit', 'chapter', 'topic', 'tag'].includes(kind) || !cleanName) {
+      return res.status(400).json({ error: 'Valid kind and name are required.' });
+    }
+
+    await client.query('BEGIN');
+    await client.query('DELETE FROM taxonomy WHERE kind = $1 AND LOWER(name) = LOWER($2)', [kind, cleanName]);
+
+    let affectedMcqs = 0;
+    if (kind === 'tag') {
+      const r = await client.query(
+        `UPDATE mcqs SET tags = array_remove(tags, $1) WHERE $1 = ANY(tags)`,
+        [cleanName]
+      );
+      affectedMcqs = r.rowCount;
+    } else {
+      const col = colMap[kind];
+      if (delete_mcqs) {
+        const r = await client.query(`DELETE FROM mcqs WHERE ${col} = $1`, [cleanName]);
+        affectedMcqs = r.rowCount;
+      } else {
+        const r = await client.query(`UPDATE mcqs SET ${col} = '' WHERE ${col} = $1`, [cleanName]);
+        affectedMcqs = r.rowCount;
+      }
+    }
+
+    await client.query(
+      `INSERT INTO app_settings (key, value) VALUES ('initial_seed_done', 'true') ON CONFLICT (key) DO NOTHING`
+    );
+    await client.query('COMMIT');
+    res.json({ deleted: true, affected_mcqs: affectedMcqs });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
+// One-click removal of initial seeded dummy MCQs + dummy taxonomy entries
+router.post('/clear-dummy', requireAdmin, requirePermission('can_manage_bank'), async (_req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const dummyBooks = ['World Studies Vol. 1', 'Core Sciences Vol. 1', 'Computing Handbook'];
+    await client.query('BEGIN');
+    const delMcqs = await client.query(`DELETE FROM mcqs WHERE book = ANY($1::text[])`, [dummyBooks]);
+    await client.query(
+      `DELETE FROM taxonomy WHERE name = ANY($1::text[])`,
+      [dummyBooks]
+    );
+    await client.query(
+      `INSERT INTO app_settings (key, value) VALUES ('initial_seed_done', 'true') ON CONFLICT (key) DO NOTHING`
+    );
+    await client.query('COMMIT');
+    res.json({ cleared: true, deleted_mcqs: delMcqs.rowCount });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    next(err);
+  } finally {
+    client.release();
+  }
+});
+
 router.delete('/taxonomy/:id', requireAdmin, requirePermission('can_manage_bank'), async (req, res, next) => {
   try {
-    await pool.query('DELETE FROM taxonomy WHERE id = $1', [Number(req.params.id)]);
+    const { rows } = await pool.query('DELETE FROM taxonomy WHERE id = $1 RETURNING kind, name', [Number(req.params.id)]);
+    if (rows.length > 0) {
+      const { kind, name } = rows[0];
+      const colMap = { book: 'book', unit: 'unit', chapter: 'chapter', topic: 'unit_topic' };
+      if (kind === 'tag') {
+        await pool.query('UPDATE mcqs SET tags = array_remove(tags, $1) WHERE $1 = ANY(tags)', [name]);
+      } else if (colMap[kind]) {
+        await pool.query(`UPDATE mcqs SET ${colMap[kind]} = '' WHERE ${colMap[kind]} = $1`, [name]);
+      }
+    }
     res.json({ deleted: true });
   } catch (err) {
     next(err);
@@ -377,7 +515,7 @@ router.post('/bulk-save', requireAdmin, requireAnyPermission('can_upload', 'can_
       });
     }
     cleanItems.push({
-      book: String(m.book || 'General Book').trim() || 'General Book',
+      book: String(m.book ?? '').trim(),
       unit: String(m.unit ?? '').trim(),
       chapter: String(m.chapter ?? '').trim(),
       unit_topic: String(m.unit_topic ?? '').trim(),
@@ -587,7 +725,7 @@ router.put('/:id', requireAdmin, requireAnyPermission('can_upload', 'can_manage_
        WHERE id = $14
        RETURNING id, book, unit, chapter, unit_topic, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, tags, status, created_at`,
       [
-        String(book || 'General Book').trim() || 'General Book',
+        String(book ?? '').trim(),
         String(unit ?? '').trim(),
         String(chapter ?? '').trim(),
         String(unit_topic ?? '').trim(),
