@@ -440,8 +440,32 @@ async function initDb() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS ai_memory_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+
+      CREATE TABLE IF NOT EXISTS ai_memories (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+        content TEXT NOT NULL,
+        source_chat_id INTEGER REFERENCES ai_chats(id) ON DELETE SET NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS ai_chat_attachments (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+        chat_id INTEGER NOT NULL REFERENCES ai_chats(id) ON DELETE CASCADE,
+        message_id INTEGER REFERENCES ai_chat_messages(id) ON DELETE CASCADE,
+        file_name VARCHAR(255) NOT NULL DEFAULT '',
+        mime_type VARCHAR(120) NOT NULL DEFAULT 'application/octet-stream',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
       CREATE INDEX IF NOT EXISTS idx_ai_chats_admin_updated ON ai_chats (admin_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_chat ON ai_chat_messages (chat_id, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_ai_memories_admin ON ai_memories (admin_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_ai_chat_attachments_chat ON ai_chat_attachments (chat_id);
 
       CREATE TABLE IF NOT EXISTS ai_models (
         id SERIAL PRIMARY KEY,

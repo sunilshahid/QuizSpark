@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Sparkles, BarChart3, ShieldCheck, Moon, Sun, UserRound, ArrowLeft } from 'lucide-react';
+import { Sparkles, BarChart3, ShieldCheck, Moon, Sun, UserRound, ArrowLeft, Maximize2, Minimize2, Download } from 'lucide-react';
+import { useFullscreen, usePwaInstall } from '../utils/fullscreen';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Study', icon: Sparkles },
@@ -11,6 +12,8 @@ const NAV_ITEMS = [
 export default function Navbar({ learner, onOpenProfile, darkMode, onToggleDark, hideChrome = false }) {
   const { pathname } = useLocation();
   const isAdminRoute = pathname.startsWith('/admin');
+  const { isFullscreen, isSupported: fullscreenSupported, toggleFullscreen } = useFullscreen();
+  const { canInstall, promptInstall } = usePwaInstall();
 
   if (hideChrome) return null;
 
@@ -58,7 +61,19 @@ export default function Navbar({ learner, onOpenProfile, darkMode, onToggleDark,
           )}
 
           {/* Right Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {canInstall && (
+              <button
+                type="button"
+                onClick={promptInstall}
+                title="Install QuizSpark App"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition shadow-xs"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Install</span>
+              </button>
+            )}
+
             {isAdminRoute ? (
               <NavLink
                 to="/"
@@ -73,12 +88,24 @@ export default function Navbar({ learner, onOpenProfile, darkMode, onToggleDark,
                   type="button"
                   onClick={onOpenProfile}
                   title="View or Edit Your Profile"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition max-w-[160px] sm:max-w-[200px]"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition max-w-[140px] sm:max-w-[200px]"
                 >
                   <UserRound className="w-4 h-4 text-indigo-500 shrink-0" />
                   <span className="truncate">{learner.name}</span>
                 </button>
               )
+            )}
+
+            {fullscreenSupported && (
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+                aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+                className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
             )}
 
             <button

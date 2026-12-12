@@ -147,7 +147,64 @@ export const api = {
   updateAiPersona: (id, payload) => request(`/ai/personas/${id}`, { method: 'PUT', body: payload }),
   deleteAiPersona: (id) => request(`/ai/personas/${id}`, { method: 'DELETE' }),
   getAiUsage: () => request('/ai/usage'),
-  updateAdminAiProfile: (ai_about_me) => request('/auth/me/ai-profile', { method: 'PATCH', body: { ai_about_me } }),
+  getAiMemories: () => request('/ai/memories'),
+  addAiMemory: (content) => request('/ai/memories', { method: 'POST', body: { content } }),
+  deleteAiMemory: (id) => request(`/ai/memories/${id}`, { method: 'DELETE' }),
+  updateAdminAiProfile: (payload) => {
+    const body = typeof payload === 'string' ? { ai_about_me: payload } : payload;
+    return request('/auth/me/ai-profile', { method: 'PATCH', body });
+  },
   sendAiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
   aiChat: (formData, signal) => request('/ai/chat', { method: 'POST', body: formData, signal }),
+  aiChatStream: async (formData, { signal, onEvent } = {}) => {
+    const headers = {};
+    const learnerToken = getLearnerToken();
+    if (learnerToken) headers['x-learner-token'] = learnerToken;
+    const adminToken = getAdminToken();
+    if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
+
+    const res = await fetch(`${API_BASE}/ai/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal,
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Request failed (${res.status})`);
+    }
+    if (!res.body) {
+      throw new Error('Streaming not supported by browser.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        const line = part.trim();
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const ev = JSON.parse(jsonStr);
+          if (ev.type === 'error') {
+            throw new Error(ev.error || 'AI stream error.');
+          }
+          onEvent?.(ev);
+        } catch (parseErr) {
+          if (parseErr?.message && !String(parseErr.message).includes('JSON')) {
+            throw parseErr;
+          }
+        }
+      }
+    }
+  },
 };

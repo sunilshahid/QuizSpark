@@ -6,7 +6,7 @@ const { signAdminToken, requireAdmin, requirePermission } = require('../middlewa
 const router = express.Router();
 
 const ADMIN_SELECT_COLS = `id, name, email, can_upload, can_manage_bank, can_create_tests,
-  can_view_test_results, can_view_data, can_create_admin, can_use_ai, ai_about_me, is_super_admin, created_at`;
+  can_view_test_results, can_view_data, can_create_admin, can_use_ai, ai_about_me, ai_memory_enabled, is_super_admin, created_at`;
 
 // POST /api/auth/login
 router.post('/login', async (req, res, next) => {
@@ -212,13 +212,21 @@ router.delete('/fcm-token', requireAdmin, async (req, res, next) => {
   }
 });
 
-// PATCH /api/auth/me/ai-profile — Update logged-in admin's personal AI context note
+// PATCH /api/auth/me/ai-profile — Update logged-in admin's personal AI context & memory toggle
 router.patch('/me/ai-profile', requireAdmin, async (req, res, next) => {
   try {
-    const aboutMe = String(req.body?.ai_about_me || '').trim().slice(0, 2000);
+    const hasAbout = req.body?.ai_about_me !== undefined;
+    const hasMemory = req.body?.ai_memory_enabled !== undefined;
+    const nextAbout = hasAbout
+      ? String(req.body.ai_about_me || '').trim().slice(0, 2000)
+      : (req.admin.ai_about_me || '');
+    const nextMemory = hasMemory
+      ? Boolean(req.body.ai_memory_enabled)
+      : Boolean(req.admin.ai_memory_enabled);
+
     const { rows } = await pool.query(
-      `UPDATE admins SET ai_about_me = $1 WHERE id = $2 RETURNING ${ADMIN_SELECT_COLS}`,
-      [aboutMe, req.admin.id]
+      `UPDATE admins SET ai_about_me = $1, ai_memory_enabled = $2 WHERE id = $3 RETURNING ${ADMIN_SELECT_COLS}`,
+      [nextAbout, nextMemory, req.admin.id]
     );
     res.json({ admin: rows[0] });
   } catch (err) {

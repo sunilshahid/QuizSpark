@@ -27,8 +27,12 @@ import {
   Loader2,
   Save,
   Search,
+  Maximize2,
+  Minimize2,
+  Brain,
 } from 'lucide-react';
 import { api } from '../api';
+import { useFullscreen } from '../utils/fullscreen';
 import MarkdownView from './MarkdownView';
 
 function formatNumber(n) {
@@ -57,7 +61,15 @@ export default function AiWorkspace({
     email: admin?.email || '',
     is_super_admin: Boolean(admin?.is_super_admin),
     ai_about_me: admin?.ai_about_me || '',
+    ai_memory_enabled: admin?.ai_memory_enabled !== false,
   });
+  const { isFullscreen, isSupported: fullscreenSupported, toggleFullscreen } = useFullscreen();
+  const [memories, setMemories] = useState([]);
+  const [loadingMemories, setLoadingMemories] = useState(false);
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [togglingMemory, setTogglingMemory] = useState(false);
+  const [lightboxImg, setLightboxImg] = useState(null);
+  const [streamingStarted, setStreamingStarted] = useState(false);
 
   // Chats & Messages
   const [chats, setChats] = useState([]);
@@ -211,9 +223,68 @@ export default function AiWorkspace({
     loadInitial();
   }, []);
 
+  async function loadMemories() {
+    setLoadingMemories(true);
+    try {
+      const res = await api.getAiMemories();
+      setMemories(res.memories || []);
+      if (typeof res.enabled === 'boolean') {
+        setAdminProfile((prev) => ({ ...prev, ai_memory_enabled: res.enabled }));
+      }
+    } catch (_e) {
+    } finally {
+      setLoadingMemories(false);
+    }
+  }
+
+  async function handleToggleCrossChatMemory() {
+    if (togglingMemory) return;
+    const nextVal = !adminProfile.ai_memory_enabled;
+    setTogglingMemory(true);
+    setAdminProfile((prev) => ({ ...prev, ai_memory_enabled: nextVal }));
+    try {
+      const res = await api.updateAdminAiProfile({ ai_memory_enabled: nextVal });
+      if (res.admin) {
+        setAdminProfile((prev) => ({ ...prev, ai_memory_enabled: res.admin.ai_memory_enabled !== false }));
+      }
+    } catch (err) {
+      setAdminProfile((prev) => ({ ...prev, ai_memory_enabled: !nextVal }));
+      setProfileMsg(err.message || 'Could not update memory setting.');
+    } finally {
+      setTogglingMemory(false);
+    }
+  }
+
+  async function handleAddMemory(e) {
+    e.preventDefault();
+    const clean = newMemoryText.trim();
+    if (!clean) return;
+    try {
+      const res = await api.addAiMemory(clean);
+      if (res.memory) {
+        setMemories((prev) => [res.memory, ...prev]);
+        setNewMemoryText('');
+      }
+    } catch (err) {
+      setProfileMsg(err.message || 'Could not save memory.');
+    }
+  }
+
+  async function handleDeleteMemory(id) {
+    try {
+      await api.deleteAiMemory(id);
+      setMemories((prev) => prev.filter((m) => m.id !== id));
+    } catch (err) {
+      setProfileMsg(err.message || 'Could not delete memory.');
+    }
+  }
+
   useEffect(() => {
     if (settingsOpen && settingsTab === 'usage') {
       loadUsage();
+    }
+    if (settingsOpen && settingsTab === 'profile') {
+      loadMemories();
     }
   }, [settingsOpen, settingsTab]);
 
@@ -319,8 +390,10 @@ export default function AiWorkspace({
 
     setError('');
     const currentAttached = [...attachedFiles];
+    const userMsgTmpId = `tmp-${Date.now()}`;
+    const streamReplyId = `stream-${Date.now()}`;
     const optimisticUser = {
-      id: `tmp-${Date.now()}`,
+      id: userMsgTmpId,
       role: 'user',
       content: trimmed || (mode === 'extract_mcqs' ? 'Extract MCQs from attached file(s)' : 'Analyze attached file(s)'),
       attachments: currentAttached.map((a) => ({
@@ -335,6 +408,7 @@ export default function AiWorkspace({
     setInput('');
     setAttachedFiles([]);
     setSending(true);
+    setStreamingStarted(false);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -349,33 +423,109 @@ export default function AiWorkspace({
       formData.append('message', trimmed);
       currentAttached.forEach((a) => formData.append('files', a.file));
 
-      const res = await api.aiChat(formData, controller.signal);
-      setActiveChatId(res.chat_id);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `reply-${Date.now()}`,
-          role: 'model',
-          content: res.reply,
-          model_id: res.model,
-          mode: res.mode,
-          mcqs: Array.isArray(res.mcqs) ? res.mcqs : null,
-          total_tokens: res.usage?.total_tokens || 0,
-        },
-      ]);
-      refreshChats();
+      if (mode === 'chat') {
+        let receivedDelta = false;
+        await api.aiChatStream(formData, {
+          signal: controller.signal,
+          onEvent: (ev) => {
+            if (ev.type === 'meta') {
+              if (ev.chat_id) setActiveChatId(ev.chat_id);
+              if (Array.isArray(ev.attachments) && ev.attachments.length > 0) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === userMsgTmpId ? { ...m, attachments: ev.attachments } : m))
+                );
+              }
+            } else if (ev.type === 'delta' && ev.text) {
+              if (!receivedDelta) {
+                receivedDelta = true;
+                setStreamingStarted(true);
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: streamReplyId,
+                    role: 'model',
+                    content: ev.text,
+                    model_id: selectedModel,
+                    mode: 'chat',
+                    total_tokens: 0,
+                  },
+                ]);
+              } else {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === streamReplyId ? { ...m, content: (m.content || '') + ev.text } : m))
+                );
+              }
+            } else if (ev.type === 'done') {
+              if (ev.chat_id) setActiveChatId(ev.chat_id);
+              setMessages((prev) => {
+                const exists = prev.some((m) => m.id === streamReplyId);
+                if (!exists) {
+                  return [
+                    ...prev,
+                    {
+                      id: streamReplyId,
+                      role: 'model',
+                      content: ev.reply || '',
+                      model_id: ev.model || selectedModel,
+                      mode: 'chat',
+                      total_tokens: ev.usage?.total_tokens || 0,
+                    },
+                  ];
+                }
+                return prev.map((m) =>
+                  m.id === streamReplyId
+                    ? {
+                        ...m,
+                        content: ev.reply || m.content,
+                        model_id: ev.model || m.model_id,
+                        total_tokens: ev.usage?.total_tokens || 0,
+                      }
+                    : m
+                );
+              });
+            }
+          },
+        });
+        refreshChats();
+      } else {
+        const res = await api.aiChat(formData, controller.signal);
+        setActiveChatId(res.chat_id);
+        setMessages((prev) => {
+          const updated = Array.isArray(res.attachments) && res.attachments.length > 0
+            ? prev.map((m) => (m.id === userMsgTmpId ? { ...m, attachments: res.attachments } : m))
+            : prev;
+          return [
+            ...updated,
+            {
+              id: `reply-${Date.now()}`,
+              role: 'model',
+              content: res.reply,
+              model_id: res.model,
+              mode: res.mode,
+              mcqs: Array.isArray(res.mcqs) ? res.mcqs : null,
+              total_tokens: res.usage?.total_tokens || 0,
+            },
+          ];
+        });
+        refreshChats();
+      }
     } catch (err) {
       if (err?.name === 'AbortError') {
-        setMessages((prev) => [
-          ...prev,
-          { id: `stopped-${Date.now()}`, role: 'model', content: '*Generation stopped.*', model_id: selectedModel, mode },
-        ]);
+        setMessages((prev) => {
+          const hasStream = prev.some((m) => m.id === streamReplyId);
+          if (hasStream) return prev;
+          return [
+            ...prev,
+            { id: `stopped-${Date.now()}`, role: 'model', content: '*Generation stopped.*', model_id: selectedModel, mode },
+          ];
+        });
       } else {
         setError(err.message || 'AI request failed.');
       }
     } finally {
       abortRef.current = null;
       setSending(false);
+      setStreamingStarted(false);
     }
   }
 
@@ -679,8 +829,19 @@ export default function AiWorkspace({
           )}
         </div>
 
-        {/* Right: New Chat + Theme Toggle */}
+        {/* Right: Fullscreen + New Chat + Theme Toggle */}
         <div className="flex items-center gap-1">
+          {fullscreenSupported && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}
+              className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={startNewChat}
@@ -935,20 +1096,29 @@ export default function AiWorkspace({
             messages.map((m, idx) => {
               const msgKey = String(m.id || idx);
               if (m.role === 'user') {
-                const imgAtts = (m.attachments || []).filter((a) => a.previewUrl);
-                const otherAtts = (m.attachments || []).filter((a) => !a.previewUrl);
+                const imgAtts = (m.attachments || []).filter((a) => a.url || a.previewUrl);
+                const otherAtts = (m.attachments || []).filter((a) => !(a.url || a.previewUrl));
                 return (
                   <div key={msgKey} className="flex flex-col items-end gap-2">
                     {imgAtts.length > 0 && (
                       <div className="flex flex-wrap justify-end gap-2 max-w-[85%]">
-                        {imgAtts.map((att, ai) => (
-                          <img
-                            key={ai}
-                            src={att.previewUrl}
-                            alt={att.name}
-                            className="w-24 h-20 object-cover rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs"
-                          />
-                        ))}
+                        {imgAtts.map((att, ai) => {
+                          const imgSrc = att.url || att.previewUrl;
+                          return (
+                            <button
+                              key={ai}
+                              type="button"
+                              onClick={() => setLightboxImg({ src: imgSrc, name: att.name })}
+                              className="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xs hover:ring-2 hover:ring-indigo-500 transition"
+                            >
+                              <img
+                                src={imgSrc}
+                                alt={att.name || 'Uploaded image'}
+                                className="w-28 h-24 sm:w-36 sm:h-28 object-cover block"
+                              />
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                     {otherAtts.length > 0 && (
@@ -1051,7 +1221,7 @@ export default function AiWorkspace({
             })
           )}
 
-          {sending && (
+          {sending && !streamingStarted && (
             <div className="py-2 space-y-2.5 max-w-md">
               <div className="inline-flex items-center gap-2.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 px-3.5 py-1.5">
                 <span className="relative flex h-4 w-4 items-center justify-center">
@@ -1365,6 +1535,89 @@ export default function AiWorkspace({
                   >
                     {savingProfile ? 'Saving...' : 'Save Info'}
                   </button>
+
+                  {/* Cross-Chat Memory Toggle & Manager */}
+                  <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2 font-bold text-sm">
+                          <Brain className="w-4 h-4 text-indigo-500 shrink-0" />
+                          <span>Cross-Chat Memory</span>
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Remember key facts and preferences across separate chats (in-chat 40-message memory always stays on).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(adminProfile.ai_memory_enabled)}
+                        disabled={togglingMemory}
+                        onClick={handleToggleCrossChatMemory}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                          adminProfile.ai_memory_enabled ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            adminProfile.ai_memory_enabled ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newMemoryText}
+                          onChange={(e) => setNewMemoryText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddMemory(e);
+                            }
+                          }}
+                          placeholder="Add a memory manually (e.g. Keep math step-by-step)..."
+                          className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs sm:text-sm outline-none focus:border-indigo-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddMemory}
+                          className="rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-semibold px-3.5 py-2 text-xs sm:text-sm hover:opacity-90 transition shrink-0"
+                        >
+                          Add
+                        </button>
+                      </div>
+
+                      {loadingMemories ? (
+                        <div className="text-xs text-slate-400 py-2">Loading saved memories...</div>
+                      ) : memories.length === 0 ? (
+                        <div className="text-xs text-slate-400 py-1">
+                          No cross-chat memories saved yet.
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                          {memories.map((mem) => (
+                            <div
+                              key={mem.id}
+                              className="flex items-start justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-3 py-2 text-xs"
+                            >
+                              <span className="text-slate-700 dark:text-slate-200 leading-relaxed">{mem.content}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMemory(mem.id)}
+                                aria-label="Delete memory"
+                                className="p-1 text-slate-400 hover:text-rose-500 shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </form>
               )}
 
@@ -1530,6 +1783,29 @@ export default function AiWorkspace({
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Full-Screen Image Lightbox for Saved Screenshots */}
+      {lightboxImg && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setLightboxImg(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImg(null)}
+            aria-label="Close image preview"
+            className="absolute top-4 right-4 p-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxImg.src}
+            alt={lightboxImg.name || 'Preview'}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] rounded-2xl object-contain shadow-2xl"
+          />
         </div>
       )}
     </div>
