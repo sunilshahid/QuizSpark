@@ -525,18 +525,38 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
       ? `${personaPrompt}\n\nUser context provided by the admin:\n${aboutMe}`
       : personaPrompt;
 
+    const rawThinking = String(req.body.thinking_level || 'low').trim().toUpperCase();
+    const thinkingLevel = ['LOW', 'MEDIUM', 'HIGH'].includes(rawThinking) ? rawThinking : 'LOW';
+
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
     const contents = [...history, { role: 'user', parts: currentParts }];
-    const config =
+    const baseConfig =
       mode === 'extract_mcqs'
         ? { responseMimeType: 'application/json' }
         : { systemInstruction: combinedSystemPrompt };
 
-    const response = await ai.models.generateContent({
-      model: selectedModel,
-      contents,
-      config,
-    });
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: selectedModel,
+        contents,
+        config: {
+          ...baseConfig,
+          thinkingConfig: { thinkingLevel },
+        },
+      });
+    } catch (thinkErr) {
+      const msg = String(thinkErr?.message || '').toLowerCase();
+      if (msg.includes('thinking') || msg.includes('invalid argument') || msg.includes('unknown field')) {
+        response = await ai.models.generateContent({
+          model: selectedModel,
+          contents,
+          config: baseConfig,
+        });
+      } else {
+        throw thinkErr;
+      }
+    }
 
     const rawText = (response.text || '').trim();
     const usageMeta = response.usageMetadata || {};

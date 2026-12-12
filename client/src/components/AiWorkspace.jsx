@@ -9,6 +9,7 @@ import {
   Settings,
   UserCircle2,
   ArrowLeft,
+  ArrowUp,
   Trash2,
   Copy,
   Check,
@@ -69,6 +70,11 @@ export default function AiWorkspace({
   const [input, setInput] = useState('');
   const [attachedFiles, setAttachedFiles] = useState([]); // { file, previewUrl }
   const [sending, setSending] = useState(false);
+  const [thinkingLevel, setThinkingLevel] = useState('low'); // 'low' | 'medium' | 'high'
+  const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
+  const [thinkingSec, setThinkingSec] = useState(0);
+  const [vpStyle, setVpStyle] = useState(null);
+  const abortRef = useRef(null);
   const [error, setError] = useState('');
 
   // UI overlays
@@ -115,7 +121,7 @@ export default function AiWorkspace({
 
   const activeModelObj = models.find((m) => m.model_id === selectedModel) || models[0] || null;
 
-  // Lock outer document scroll so mobile Chrome address bar never jumps when scrolling inside AI chat
+  // Pin AI workspace cleanly to window.visualViewport so mobile Chrome URL bar / keyboard never jumps
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
@@ -125,12 +131,41 @@ export default function AiWorkspace({
     html.style.overflow = 'hidden';
     body.style.overflow = 'hidden';
     body.style.overscrollBehavior = 'none';
+
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        setVpStyle({
+          height: `${Math.round(vv.height)}px`,
+          top: `${Math.round(vv.offsetTop)}px`,
+        });
+      }
+    };
+    syncViewport();
+    window.visualViewport?.addEventListener('resize', syncViewport);
+    window.visualViewport?.addEventListener('scroll', syncViewport);
+
     return () => {
+      window.visualViewport?.removeEventListener('resize', syncViewport);
+      window.visualViewport?.removeEventListener('scroll', syncViewport);
       html.style.overflow = prevHtmlOverflow;
       body.style.overflow = prevBodyOverflow;
       body.style.overscrollBehavior = prevBodyOverscroll;
     };
   }, []);
+
+  // Live elapsed thinking timer while model is generating
+  useEffect(() => {
+    if (!sending) {
+      setThinkingSec(0);
+      return;
+    }
+    const start = Date.now();
+    const id = setInterval(() => {
+      setThinkingSec(((Date.now() - start) / 1000).toFixed(1));
+    }, 100);
+    return () => clearInterval(id);
+  }, [sending]);
 
   async function loadInitial() {
     try {
@@ -301,16 +336,20 @@ export default function AiWorkspace({
     setAttachedFiles([]);
     setSending(true);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       const formData = new FormData();
       if (activeChatId) formData.append('chat_id', String(activeChatId));
       if (selectedPersonaId) formData.append('persona_id', String(selectedPersonaId));
       if (selectedModel) formData.append('model', selectedModel);
+      formData.append('thinking_level', thinkingLevel);
       formData.append('mode', mode);
       formData.append('message', trimmed);
       currentAttached.forEach((a) => formData.append('files', a.file));
 
-      const res = await api.aiChat(formData);
+      const res = await api.aiChat(formData, controller.signal);
       setActiveChatId(res.chat_id);
       setMessages((prev) => [
         ...prev,
@@ -326,10 +365,22 @@ export default function AiWorkspace({
       ]);
       refreshChats();
     } catch (err) {
-      setError(err.message || 'AI request failed.');
+      if (err?.name === 'AbortError') {
+        setMessages((prev) => [
+          ...prev,
+          { id: `stopped-${Date.now()}`, role: 'model', content: '*Generation stopped.*', model_id: selectedModel, mode },
+        ]);
+      } else {
+        setError(err.message || 'AI request failed.');
+      }
     } finally {
+      abortRef.current = null;
       setSending(false);
     }
+  }
+
+  function handleStopGenerating() {
+    abortRef.current?.abort();
   }
 
   function handleKeyDown(e) {
@@ -480,7 +531,7 @@ export default function AiWorkspace({
   const adminInitial = (adminProfile.name || 'A').trim().charAt(0).toUpperCase();
 
   return (
-    <div className="fixed inset-0 z-40 w-full flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overscroll-none">
+    <div style={vpStyle || undefined} className="fixed inset-x-0 top-0 bottom-0 z-40 w-full flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overscroll-none">
       {/* ===================================================================
        * SINGLE SLIM TOP BAR
        * ================================================================= */}
@@ -563,6 +614,50 @@ export default function AiWorkspace({
                   </div>
                 </div>
 
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setThinkingMenuOpen((o) => !o)}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  >
+                    <span>
+                      Thinking level:{' '}
+                      <span className="text-indigo-600 dark:text-indigo-400 capitalize">{thinkingLevel}</span>
+                    </span>
+                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition ${thinkingMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {thinkingMenuOpen && (
+                    <div className="mt-1 space-y-0.5">
+                      {[
+                        { id: 'low', label: 'Low', desc: 'Fast and efficient' },
+                        { id: 'medium', label: 'Medium', desc: 'Balanced depth' },
+                        { id: 'high', label: 'High', desc: 'Extra thorough' },
+                      ].map((lvl) => (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          onClick={() => {
+                            setThinkingLevel(lvl.id);
+                            setThinkingMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between transition ${
+                            thinkingLevel === lvl.id
+                              ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          <div>
+                            <div className="text-xs font-semibold">{lvl.label}</div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">{lvl.desc}</div>
+                          </div>
+                          {thinkingLevel === lvl.id && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="border-t border-slate-200 dark:border-slate-800 pt-2 flex gap-2">
                   <button
                     type="button"
@@ -612,7 +707,7 @@ export default function AiWorkspace({
        * ================================================================= */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 flex overscroll-none">
-          <div className="fixed inset-0 bg-black/55 backdrop-blur-xs" onClick={() => setSidebarOpen(false)} />
+          <div className="fixed inset-0 bg-black/55 backdrop-blur-xs touch-none" onClick={() => setSidebarOpen(false)} />
           <aside className="relative z-10 w-[84vw] max-w-xs h-full bg-white dark:bg-[#131314] border-r border-slate-200 dark:border-white/10 flex flex-col shadow-2xl">
             {/* Clean Minimal Header: Brand + Search + Close */}
             <div className="h-14 px-4 flex items-center justify-between shrink-0">
@@ -957,9 +1052,23 @@ export default function AiWorkspace({
           )}
 
           {sending && (
-            <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 py-2">
-              <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
-              <span>Thinking...</span>
+            <div className="py-2 space-y-2.5 max-w-md">
+              <div className="inline-flex items-center gap-2.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 px-3.5 py-1.5">
+                <span className="relative flex h-4 w-4 items-center justify-center">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-60" />
+                  <Sparkles className="relative w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 animate-pulse" />
+                </span>
+                <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                  Thinking ({thinkingLevel.charAt(0).toUpperCase() + thinkingLevel.slice(1)})
+                </span>
+                <span className="text-[11px] font-mono text-indigo-500/80 dark:text-indigo-400/80">
+                  {thinkingSec}s
+                </span>
+              </div>
+              <div className="space-y-2 pl-1">
+                <div className="h-2.5 w-3/4 rounded-full bg-slate-200/80 dark:bg-slate-800 animate-pulse" />
+                <div className="h-2.5 w-1/2 rounded-full bg-slate-200/60 dark:bg-slate-800/70 animate-pulse" />
+              </div>
             </div>
           )}
 
@@ -1071,14 +1180,27 @@ export default function AiWorkspace({
                 }`}
               />
 
-              <button
-                type="submit"
-                disabled={sending || (!input.trim() && attachedFiles.length === 0)}
-                aria-label="Send message"
-                className="shrink-0 w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-35 text-white flex items-center justify-center transition"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+              {sending ? (
+                <button
+                  type="button"
+                  onClick={handleStopGenerating}
+                  aria-label="Stop generating"
+                  title="Stop generating"
+                  className="relative shrink-0 w-9 h-9 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center transition hover:scale-105"
+                >
+                  <span className="absolute -inset-0.5 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
+                  <span className="w-3 h-3 rounded-[3px] bg-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim() && attachedFiles.length === 0}
+                  aria-label="Send message"
+                  className="shrink-0 w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 text-white flex items-center justify-center transition shadow-xs"
+                >
+                  <ArrowUp className="w-5 h-5 stroke-[2.5]" />
+                </button>
+              )}
             </div>
           </form>
         </div>

@@ -149,5 +149,5 @@ export const api = {
   getAiUsage: () => request('/ai/usage'),
   updateAdminAiProfile: (ai_about_me) => request('/auth/me/ai-profile', { method: 'PATCH', body: { ai_about_me } }),
   sendAiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
-  aiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
+  aiChat: (formData, signal) => request('/ai/chat', { method: 'POST', body: formData, signal }),
 };

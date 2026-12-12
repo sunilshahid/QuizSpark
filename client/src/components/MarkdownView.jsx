@@ -86,7 +86,7 @@ function renderInline(text, keyPrefix = 'in') {
       tokens.push(
         <span
           key={key}
-          className="inline-block align-baseline max-w-full overflow-x-auto"
+          className="inline align-baseline"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       );
