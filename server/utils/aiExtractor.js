@@ -28,8 +28,9 @@ async function extractMcqsWithAI(files, defaults = {}) {
     text: `Extract ALL multiple-choice questions (MCQs) visible in the attached document(s) or image(s).
 Return ONLY a valid JSON array (no markdown fences, no commentary) where each object has:
 {
-  "chapter": "string (infer or leave empty)",
-  "unit_topic": "string (infer or leave empty)",
+  "book": "string (infer subject/book or leave empty)",
+  "unit": "string (infer unit or leave empty)",
+  "unit_topic": "string (infer topic or leave empty)",
   "question_text": "string",
   "option_a": "string",
   "option_b": "string",
@@ -67,8 +68,10 @@ Strip leading labels like "A)" or "1." from option and question strings.`,
     const ans = String(row.correct_option || '').trim().toUpperCase();
     const item = {
       temp_id: `ai_${Date.now()}_${idx}`,
-      chapter: String(row.chapter || '').trim() || defaults.chapter || 'General',
-      unit_topic: String(row.unit_topic || '').trim() || defaults.unit_topic || 'General',
+      book: String(row.book || '').trim() || defaults.book || '',
+      unit: String(row.unit || '').trim() || defaults.unit || '',
+      chapter: '',
+      unit_topic: String(row.unit_topic || '').trim() || defaults.unit_topic || '',
       question_text: String(row.question_text || '').trim(),
       option_a: String(row.option_a || '').trim(),
       option_b: String(row.option_b || '').trim(),

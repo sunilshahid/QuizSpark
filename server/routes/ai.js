@@ -674,7 +674,6 @@ Return ONLY a valid JSON array (no markdown fences, no extra commentary) where e
 {
   "book": "string (optional or infer from content)",
   "unit": "string (optional or infer from content)",
-  "chapter": "string (optional — leave empty if not used)",
   "unit_topic": "string (optional or infer from content)",
   "question_text": "string",
   "option_a": "string",
@@ -1015,7 +1014,6 @@ Return ONLY a valid JSON array (no markdown fences, no extra commentary) where e
 {
   "book": "string (optional or infer from content)",
   "unit": "string (optional or infer from content)",
-  "chapter": "string (optional — leave empty if not used)",
   "unit_topic": "string (optional or infer from content)",
   "question_text": "string",
   "option_a": "string",
@@ -1131,7 +1129,7 @@ Strip leading labels like "A)" or "1." from question and option text.${userConte
           temp_id: `ai_chat_${Date.now()}_${idx}`,
           book: String(row.book || '').trim(),
           unit: String(row.unit || '').trim(),
-          chapter: String(row.chapter || '').trim(),
+          chapter: '',
           unit_topic: String(row.unit_topic || '').trim(),
           question_text: String(row.question_text || '').trim(),
           option_a: String(row.option_a || '').trim(),

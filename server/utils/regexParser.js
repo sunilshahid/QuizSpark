@@ -4,14 +4,13 @@
 
 const ALLOWED_TAGS = ['Past Paper', 'General', 'Book Question'];
 
-const AI_GENERATION_PROMPT = `Generate 30 multiple-choice questions on the topic: "[CHAPTER / TOPIC NAME]".
+const AI_GENERATION_PROMPT = `Generate 30 multiple-choice questions on the topic: "[UNIT / TOPIC NAME]".
 
 You MUST follow this EXACT plain-text format for every question so my automated regex parser can read it without errors. Do not add numbering, markdown bolding (**), bullet points, or any intro/outro text.
 
 ===MCQ_START===
 BOOK: [Book Name]
 UNIT: [Unit Name]
-CHAPTER: [Exact Chapter Name]
 TOPIC: [Specific Topic Name]
 TAGS: [Comma-separated tags, e.g., Past Paper, Book Question, General]
 Q: [Write the full question text here on one line]
@@ -60,7 +59,6 @@ function validateMcqItem(item) {
   if (!item.option_d) warnings.push('Missing Option D');
   if (!['A', 'B', 'C', 'D'].includes(item.correct_option)) warnings.push('Invalid or missing correct answer (must be A/B/C/D)');
   if (!item.explanation) warnings.push('No explanation provided');
-  if (!item.chapter) warnings.push('Chapter not specified (will use default)');
   return warnings;
 }
 
@@ -82,10 +80,10 @@ function parseStrictBlocks(rawText, defaults = {}) {
     const ansMatch = rawAns.toUpperCase().match(/\b([ABCD])\b/);
 
     const item = {
-      book: getField('BOOK') || defaults.book || 'General Book',
-      unit: getField('UNIT') || defaults.unit || 'General Unit',
-      chapter: getField('CHAPTER') || defaults.chapter || 'General',
-      unit_topic: getField('TOPIC') || getField('SUBTOPIC') || defaults.unit_topic || 'General',
+      book: getField('BOOK') || defaults.book || '',
+      unit: getField('UNIT') || defaults.unit || '',
+      chapter: getField('CHAPTER') || defaults.chapter || '',
+      unit_topic: getField('TOPIC') || getField('SUBTOPIC') || defaults.unit_topic || '',
       tags: normalizeTags(getField('TAGS'), defaults.tags || ['General']),
       question_text: getField('Q') || getField('QUESTION'),
       option_a: getField('A'),
@@ -129,10 +127,10 @@ function parseFallbackNumbered(rawText, defaults = {}) {
       .trim();
 
     const item = {
-      book: defaults.book || 'General Book',
-      unit: defaults.unit || 'General Unit',
-      chapter: defaults.chapter || 'General',
-      unit_topic: defaults.unit_topic || 'General',
+      book: defaults.book || '',
+      unit: defaults.unit || '',
+      chapter: defaults.chapter || '',
+      unit_topic: defaults.unit_topic || '',
       tags: normalizeTags(defaults.tags, ['General']),
       question_text: rawQuestion,
       option_a: optAMatch[1].trim(),

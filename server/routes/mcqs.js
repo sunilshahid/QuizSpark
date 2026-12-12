@@ -68,7 +68,7 @@ function buildFilterWhere({ book, unit, chapter, unit_topic, tags, excludeIds = 
 // GET /api/mcqs/meta — Books, Units, Chapters, Topics, Tags (merged from DB + Admin Taxonomy)
 router.get('/meta', async (_req, res, next) => {
   try {
-    const [totalRes, booksRes, unitsRes, chaptersRes, topicsRes, mcqTagsRes, taxRes, dummyRes, combosRes] = await Promise.all([
+    const [totalRes, booksRes, unitsRes, chaptersRes, topicsRes, mcqTagsRes, taxRes, dummyRes, combosRes, draftCombosRes, allCombosRes] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS total FROM mcqs WHERE status = 'published'`),
       pool.query(`SELECT book AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND TRIM(book) <> '' GROUP BY book ORDER BY book ASC`),
       pool.query(`SELECT unit AS name, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' AND TRIM(unit) <> '' GROUP BY unit ORDER BY unit ASC`),
@@ -78,6 +78,8 @@ router.get('/meta', async (_req, res, next) => {
       pool.query(`SELECT id, kind, name FROM taxonomy ORDER BY kind ASC, name ASC`),
       pool.query(`SELECT COUNT(*)::int AS cnt FROM mcqs WHERE book IN ('World Studies Vol. 1', 'Core Sciences Vol. 1', 'Computing Handbook')`),
       pool.query(`SELECT book, unit, chapter, unit_topic, COUNT(*)::int AS count FROM mcqs WHERE status = 'published' GROUP BY book, unit, chapter, unit_topic`),
+      pool.query(`SELECT book, unit, chapter, unit_topic, COUNT(*)::int AS count FROM mcqs WHERE status = 'draft' GROUP BY book, unit, chapter, unit_topic`),
+      pool.query(`SELECT book, unit, chapter, unit_topic, COUNT(*)::int AS count FROM mcqs GROUP BY book, unit, chapter, unit_topic`),
     ]);
 
     const mergeWithTaxonomy = (countsRows, kind) => {
@@ -103,6 +105,8 @@ router.get('/meta', async (_req, res, next) => {
       chapters: mergeWithTaxonomy(chaptersRes.rows, 'chapter'),
       topics: mergeWithTaxonomy(topicsRes.rows, 'topic'),
       combinations: combosRes.rows,
+      draft_combinations: draftCombosRes.rows,
+      all_combinations: allCombosRes.rows,
       tags: [...tagSet].sort((a, b) => a.localeCompare(b)),
       taxonomy: taxRes.rows,
       has_dummy_data: (dummyRes.rows[0]?.cnt || 0) > 0,

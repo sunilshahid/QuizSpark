@@ -1545,28 +1545,41 @@ function DraftsSection({ meta, canManageBank, onChanged }) {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-        <select value={book} onChange={(e) => { setBook(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All Books</option>
-          {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-        </select>
-        <select value={unit} onChange={(e) => { setUnit(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All / Skip Units</option>
-          {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
-        </select>
-        <select value={chapter} onChange={(e) => { setChapter(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All / Skip Chapters</option>
-          {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-        </select>
-        <select value={topic} onChange={(e) => { setTopic(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All / Skip Topics</option>
-          {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-        </select>
-        <select value={tag} onChange={(e) => { setTag(e.target.value); setPage(1); }} className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
-          <option value="ALL">All Tags</option>
-          {meta.tags.map((t) => <option key={t} value={t}>{t}</option>)}
-        </select>
-      </div>
+      {(() => {
+        const opts = computeCascadingOptions(meta.draft_combinations?.length ? meta.draft_combinations : meta.all_combinations, meta, { book, unit, chapter });
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            {opts.books.length > 0 && (
+              <select value={book} onChange={(e) => { setBook(e.target.value); setUnit('ALL'); setChapter('ALL'); setTopic('ALL'); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+                <option value="ALL">All Books</option>
+                {opts.books.map((b) => <option key={b.name} value={b.name}>{b.name} ({b.count})</option>)}
+              </select>
+            )}
+            {opts.units.length > 0 && (
+              <select value={unit} onChange={(e) => { setUnit(e.target.value); setChapter('ALL'); setTopic('ALL'); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+                <option value="ALL">All Units</option>
+                {opts.units.map((u) => <option key={u.name} value={u.name}>{u.name} ({u.count})</option>)}
+              </select>
+            )}
+            {opts.chapters.length > 0 && (
+              <select value={chapter} onChange={(e) => { setChapter(e.target.value); setTopic('ALL'); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+                <option value="ALL">All Chapters</option>
+                {opts.chapters.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
+              </select>
+            )}
+            {opts.topics.length > 0 && (
+              <select value={topic} onChange={(e) => { setTopic(e.target.value); setPage(1); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+                <option value="ALL">All Topics</option>
+                {opts.topics.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.count})</option>)}
+              </select>
+            )}
+            <select value={tag} onChange={(e) => { setTag(e.target.value); setPage(1); }} className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium">
+              <option value="ALL">All Tags</option>
+              {meta.tags.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+        );
+      })()}
 
       {loading ? (
         <div className="py-8 text-center text-slate-500">Loading drafts...</div>
@@ -1893,53 +1906,66 @@ function QuestionBankSection({ meta, onChanged }) {
         </button>
       </div>
 
-      {/* Sophisticated Book / Unit / Chapter / Topic / Tag Filters */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-        <select
-          value={book}
-          onChange={(e) => { setBook(e.target.value); setPage(1); }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
-        >
-          <option value="ALL">All Books</option>
-          {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-        </select>
+      {/* Cascading Book / Unit / Chapter / Topic / Tag Filters */}
+      {(() => {
+        const opts = computeCascadingOptions(meta.all_combinations || meta.combinations, meta, { book, unit, chapter });
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            {opts.books.length > 0 && (
+              <select
+                value={book}
+                onChange={(e) => { setBook(e.target.value); setUnit('ALL'); setChapter('ALL'); setTopic('ALL'); setPage(1); }}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+              >
+                <option value="ALL">All Books</option>
+                {opts.books.map((b) => <option key={b.name} value={b.name}>{b.name} ({b.count})</option>)}
+              </select>
+            )}
 
-        <select
-          value={unit}
-          onChange={(e) => { setUnit(e.target.value); setPage(1); }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
-        >
-          <option value="ALL">All Units</option>
-          {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
-        </select>
+            {opts.units.length > 0 && (
+              <select
+                value={unit}
+                onChange={(e) => { setUnit(e.target.value); setChapter('ALL'); setTopic('ALL'); setPage(1); }}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+              >
+                <option value="ALL">All Units</option>
+                {opts.units.map((u) => <option key={u.name} value={u.name}>{u.name} ({u.count})</option>)}
+              </select>
+            )}
 
-        <select
-          value={chapter}
-          onChange={(e) => { setChapter(e.target.value); setPage(1); }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
-        >
-          <option value="ALL">All Chapters</option>
-          {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-        </select>
+            {opts.chapters.length > 0 && (
+              <select
+                value={chapter}
+                onChange={(e) => { setChapter(e.target.value); setTopic('ALL'); setPage(1); }}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+              >
+                <option value="ALL">All Chapters</option>
+                {opts.chapters.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
+              </select>
+            )}
 
-        <select
-          value={topic}
-          onChange={(e) => { setTopic(e.target.value); setPage(1); }}
-          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
-        >
-          <option value="ALL">All Topics</option>
-          {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-        </select>
+            {opts.topics.length > 0 && (
+              <select
+                value={topic}
+                onChange={(e) => { setTopic(e.target.value); setPage(1); }}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+              >
+                <option value="ALL">All Topics</option>
+                {opts.topics.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.count})</option>)}
+              </select>
+            )}
 
-        <select
-          value={tag}
-          onChange={(e) => { setTag(e.target.value); setPage(1); }}
-          className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
-        >
-          <option value="ALL">All Tags</option>
-          {meta.tags.map((t) => <option key={t} value={t}>{t}</option>)}
-        </select>
-      </div>
+            <select
+              value={tag}
+              onChange={(e) => { setTag(e.target.value); setPage(1); }}
+              className="col-span-2 sm:col-span-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-medium"
+            >
+              <option value="ALL">All Tags</option>
+              {meta.tags.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+        );
+      })()}
 
       {hasFilters && (
         <div className="flex justify-end">
@@ -3023,24 +3049,37 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
           />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <select value={book} onChange={(e) => setBook(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
-            <option value="ALL">All Books</option>
-            {meta.books.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-          </select>
-          <select value={unit} onChange={(e) => setUnit(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
-            <option value="ALL">All Units</option>
-            {meta.units.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}
-          </select>
-          <select value={chapter} onChange={(e) => setChapter(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
-            <option value="ALL">All Chapters</option>
-            {meta.chapters.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-          </select>
-          <select value={topic} onChange={(e) => setTopic(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
-            <option value="ALL">All Topics</option>
-            {meta.topics.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-          </select>
-        </div>
+        {(() => {
+          const opts = computeCascadingOptions(meta.combinations, meta, { book, unit, chapter });
+          return (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {opts.books.length > 0 && (
+                <select value={book} onChange={(e) => { setBook(e.target.value); setUnit('ALL'); setChapter('ALL'); setTopic('ALL'); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+                  <option value="ALL">All Books</option>
+                  {opts.books.map((b) => <option key={b.name} value={b.name}>{b.name} ({b.count})</option>)}
+                </select>
+              )}
+              {opts.units.length > 0 && (
+                <select value={unit} onChange={(e) => { setUnit(e.target.value); setChapter('ALL'); setTopic('ALL'); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+                  <option value="ALL">All Units</option>
+                  {opts.units.map((u) => <option key={u.name} value={u.name}>{u.name} ({u.count})</option>)}
+                </select>
+              )}
+              {opts.chapters.length > 0 && (
+                <select value={chapter} onChange={(e) => { setChapter(e.target.value); setTopic('ALL'); }} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+                  <option value="ALL">All Chapters</option>
+                  {opts.chapters.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
+                </select>
+              )}
+              {opts.topics.length > 0 && (
+                <select value={topic} onChange={(e) => setTopic(e.target.value)} className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium">
+                  <option value="ALL">All Topics</option>
+                  {opts.topics.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.count})</option>)}
+                </select>
+              )}
+            </div>
+          );
+        })()}
 
         <div className="flex flex-wrap gap-1.5">
           {meta.tags.map((t) => (
