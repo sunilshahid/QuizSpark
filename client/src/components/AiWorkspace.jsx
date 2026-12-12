@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Menu,
   X,
@@ -13,7 +13,6 @@ import {
   Copy,
   Check,
   ChevronDown,
-  MessageSquare,
   FileText,
   Image as ImageIcon,
   Sun,
@@ -26,6 +25,7 @@ import {
   CheckCircle2,
   Loader2,
   Save,
+  Search,
 } from 'lucide-react';
 import { api } from '../api';
 import MarkdownView from './MarkdownView';
@@ -64,15 +64,17 @@ export default function AiWorkspace({
   const [messages, setMessages] = useState([]);
   const [loadingChat, setLoadingChat] = useState(false);
 
-  // Composer
+  // Composer & File Previews
   const [mode, setMode] = useState('chat'); // 'chat' | 'extract_mcqs'
   const [input, setInput] = useState('');
-  const [files, setFiles] = useState([]);
+  const [attachedFiles, setAttachedFiles] = useState([]); // { file, previewUrl }
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
 
   // UI overlays
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarSearchOpen, setSidebarSearchOpen] = useState(false);
+  const [sidebarQuery, setSidebarQuery] = useState('');
   const [topPickerOpen, setTopPickerOpen] = useState(false);
   const [sidebarPersonaOpen, setSidebarPersonaOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -112,6 +114,23 @@ export default function AiWorkspace({
     null;
 
   const activeModelObj = models.find((m) => m.model_id === selectedModel) || models[0] || null;
+
+  // Lock outer document scroll so mobile Chrome address bar never jumps when scrolling inside AI chat
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, []);
 
   async function loadInitial() {
     try {
@@ -167,18 +186,23 @@ export default function AiWorkspace({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
 
-  // Auto-grow textarea height smoothly without clipping
+  // Auto-grow textarea smoothly without clipping or unwanted scrollbar when empty
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    if (!input) {
+      el.style.height = '36px';
+    } else {
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    }
   }, [input]);
 
   function startNewChat() {
     setActiveChatId(null);
     setMessages([]);
-    setFiles([]);
+    attachedFiles.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+    setAttachedFiles([]);
     setError('');
     setSidebarOpen(false);
     setTopPickerOpen(false);
@@ -236,29 +260,45 @@ export default function AiWorkspace({
   function handleFileChange(e) {
     const picked = Array.from(e.target.files || []);
     if (picked.length === 0) return;
-    setFiles((prev) => [...prev, ...picked].slice(0, 5));
+    const mapped = picked.map((file) => ({
+      file,
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+    }));
+    setAttachedFiles((prev) => [...prev, ...mapped].slice(0, 5));
     e.target.value = '';
+  }
+
+  function removeAttachedFile(idx) {
+    setAttachedFiles((prev) => {
+      const target = prev[idx];
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== idx);
+    });
   }
 
   async function handleSend(e) {
     e?.preventDefault();
     if (sending) return;
     const trimmed = input.trim();
-    if (!trimmed && files.length === 0) return;
+    if (!trimmed && attachedFiles.length === 0) return;
 
     setError('');
-    const currentFiles = [...files];
+    const currentAttached = [...attachedFiles];
     const optimisticUser = {
       id: `tmp-${Date.now()}`,
       role: 'user',
       content: trimmed || (mode === 'extract_mcqs' ? 'Extract MCQs from attached file(s)' : 'Analyze attached file(s)'),
-      attachments: currentFiles.map((f) => ({ name: f.name, type: f.type })),
+      attachments: currentAttached.map((a) => ({
+        name: a.file.name,
+        type: a.file.type,
+        previewUrl: a.previewUrl,
+      })),
       mode,
     };
 
     setMessages((prev) => [...prev, optimisticUser]);
     setInput('');
-    setFiles([]);
+    setAttachedFiles([]);
     setSending(true);
 
     try {
@@ -268,7 +308,7 @@ export default function AiWorkspace({
       if (selectedModel) formData.append('model', selectedModel);
       formData.append('mode', mode);
       formData.append('message', trimmed);
-      currentFiles.forEach((f) => formData.append('files', f));
+      currentAttached.forEach((a) => formData.append('files', a.file));
 
       const res = await api.aiChat(formData);
       setActiveChatId(res.chat_id);
@@ -431,19 +471,20 @@ export default function AiWorkspace({
     setTopPickerOpen(false);
   }
 
-  // Group chats into Today vs Earlier
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const todayChats = chats.filter((c) => new Date(c.updated_at) >= startOfToday);
-  const earlierChats = chats.filter((c) => new Date(c.updated_at) < startOfToday);
+  const filteredChats = useMemo(() => {
+    const q = sidebarQuery.trim().toLowerCase();
+    if (!q) return chats;
+    return chats.filter((c) => (c.title || '').toLowerCase().includes(q));
+  }, [chats, sidebarQuery]);
+
+  const adminInitial = (adminProfile.name || 'A').trim().charAt(0).toUpperCase();
 
   return (
-    <div className="fixed inset-0 z-40 h-[100dvh] w-full flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="fixed inset-0 z-40 w-full flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overscroll-none">
       {/* ===================================================================
-       * SINGLE SLIM TOP BAR (Zero double-hamburger)
+       * SINGLE SLIM TOP BAR
        * ================================================================= */}
-      <header className="shrink-0 h-14 px-3 sm:px-4 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-slate-950/95 backdrop-blur relative z-20">
-        {/* Left: Single AI Sidebar Hamburger */}
+      <header className="shrink-0 h-14 px-3 sm:px-4 flex items-center justify-between border-b border-slate-200/70 dark:border-slate-800/70 bg-white/95 dark:bg-slate-950/95 backdrop-blur relative z-20">
         <button
           type="button"
           onClick={() => setSidebarOpen(true)}
@@ -453,12 +494,12 @@ export default function AiWorkspace({
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Center: Compact Model & Persona Pill */}
+        {/* Center: Compact Persona · Model Pill */}
         <div className="relative">
           <button
             type="button"
             onClick={() => setTopPickerOpen((o) => !o)}
-            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800/90 transition max-w-[230px] sm:max-w-xs"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs sm:text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800/90 transition max-w-[220px] sm:max-w-xs"
           >
             <Sparkles className="w-4 h-4 text-indigo-500 shrink-0" />
             <span className="truncate">{activePersona?.name || 'QuizSpark AI'}</span>
@@ -535,7 +576,7 @@ export default function AiWorkspace({
                     onClick={() => openSettings('models')}
                     className="flex-1 text-center text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl py-1.5"
                   >
-                    Manage Models
+                    Models
                   </button>
                 </div>
               </div>
@@ -567,61 +608,87 @@ export default function AiWorkspace({
       </header>
 
       {/* ===================================================================
-       * SLIDE-OUT AI SIDEBAR DRAWER (Chats, Persona Selector, Settings, Back)
+       * SLEEK GEMINI-STYLE SIDEBAR DRAWER
        * ================================================================= */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-50 flex">
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs" onClick={() => setSidebarOpen(false)} />
-          <aside className="relative z-10 w-[82vw] max-w-xs h-full bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-2xl">
-            {/* Drawer Header */}
-            <div className="p-3.5 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800">
-              <div className="flex items-center gap-2 font-bold text-sm">
-                <Sparkles className="w-4 h-4 text-indigo-500" />
+        <div className="fixed inset-0 z-50 flex overscroll-none">
+          <div className="fixed inset-0 bg-black/55 backdrop-blur-xs" onClick={() => setSidebarOpen(false)} />
+          <aside className="relative z-10 w-[84vw] max-w-xs h-full bg-white dark:bg-[#131314] border-r border-slate-200 dark:border-white/10 flex flex-col shadow-2xl">
+            {/* Clean Minimal Header: Brand + Search + Close */}
+            <div className="h-14 px-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 font-bold text-base tracking-tight">
+                <Sparkles className="w-5 h-5 text-indigo-500" />
                 <span>QuizSpark AI</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                className="p-1.5 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarSearchOpen((o) => !o);
+                    if (sidebarSearchOpen) setSidebarQuery('');
+                  }}
+                  aria-label="Search chats"
+                  className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 transition"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label="Close sidebar"
+                  className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            {/* New Chat + Persona Selector Button */}
-            <div className="p-3 space-y-2 border-b border-slate-200/80 dark:border-slate-800">
+            {sidebarSearchOpen && (
+              <div className="px-3 pb-2 shrink-0">
+                <input
+                  autoFocus
+                  value={sidebarQuery}
+                  onChange={(e) => setSidebarQuery(e.target.value)}
+                  placeholder="Search chats..."
+                  className="w-full rounded-full bg-slate-100 dark:bg-white/10 px-3.5 py-2 text-xs outline-none placeholder:text-slate-400"
+                />
+              </div>
+            )}
+
+            {/* Flat Action Rows: New Chat + Persona Switcher */}
+            <div className="px-2.5 pb-2 space-y-0.5 shrink-0">
               <button
                 type="button"
                 onClick={startNewChat}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 text-sm transition"
+                className="w-full flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10 transition"
               >
-                <Plus className="w-4 h-4" /> New Chat
+                <SquarePen className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                <span>New chat</span>
               </button>
 
-              {/* Persona Picker Toggle right in Sidebar */}
               <button
                 type="button"
                 onClick={() => setSidebarPersonaOpen((o) => !o)}
-                className="w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 transition"
+                className="w-full flex items-center justify-between gap-2 rounded-full px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10 transition"
               >
-                <span className="inline-flex items-center gap-2 truncate">
+                <span className="flex items-center gap-3 min-w-0">
                   <UserCircle2 className="w-4 h-4 text-indigo-500 shrink-0" />
-                  <span className="truncate">Persona: {activePersona?.name || 'QuizSpark AI'}</span>
+                  <span className="truncate">{activePersona?.name || 'QuizSpark AI'}</span>
                 </span>
-                <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition ${sidebarPersonaOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition ${sidebarPersonaOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {sidebarPersonaOpen && (
-                <div className="rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-1.5 space-y-0.5 max-h-44 overflow-y-auto">
+                <div className="mx-2 my-1 rounded-2xl bg-slate-50 dark:bg-white/5 p-1.5 space-y-0.5 max-h-44 overflow-y-auto">
                   {personas.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => handleSelectPersona(p)}
-                      className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between ${
+                      className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition ${
                         activePersona?.id === p.id
-                          ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                          : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                          ? 'bg-indigo-100/80 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-semibold'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-white/10'
                       }`}
                     >
                       <span className="truncate">{p.name}</span>
@@ -631,104 +698,84 @@ export default function AiWorkspace({
                   <button
                     type="button"
                     onClick={() => openSettings('personas')}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10"
                   >
-                    + Create / Edit Personas
+                    + Manage Personas
                   </button>
                 </div>
               )}
             </div>
 
-            {/* Previous Chats List */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
-              {chats.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-8">No previous chats yet.</p>
+            {/* Clean Flat Chat History List */}
+            <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 py-1 space-y-0.5">
+              {filteredChats.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-10">
+                  {sidebarQuery ? 'No matching chats.' : 'No recent chats yet.'}
+                </p>
               ) : (
-                <>
-                  {todayChats.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Today
-                      </div>
-                      {todayChats.map((c) => (
-                        <div
-                          key={c.id}
-                          onClick={() => openChat(c.id)}
-                          className={`group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs cursor-pointer transition ${
-                            activeChatId === c.id
-                              ? 'bg-indigo-100/80 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-200 font-semibold'
-                              : 'hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                            <span className="truncate">{c.title}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteChat(e, c.id)}
-                            aria-label="Delete chat"
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-500 opacity-70 sm:opacity-0 group-hover:opacity-100 transition shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                filteredChats.map((c) => {
+                  const isActive = activeChatId === c.id;
+                  return (
+                    <div
+                      key={c.id}
+                      onClick={() => openChat(c.id)}
+                      className={`group flex items-center justify-between gap-2 rounded-full px-3.5 py-2.5 text-sm cursor-pointer transition ${
+                        isActive
+                          ? 'bg-slate-100 dark:bg-white/10 text-slate-900 dark:text-white font-semibold'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="truncate">{c.title}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteChat(e, c.id)}
+                        aria-label="Delete chat"
+                        className="p-1 rounded-full text-slate-400 hover:text-rose-500 opacity-75 sm:opacity-0 group-hover:opacity-100 transition shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                  )}
-
-                  {earlierChats.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Earlier
-                      </div>
-                      {earlierChats.map((c) => (
-                        <div
-                          key={c.id}
-                          onClick={() => openChat(c.id)}
-                          className={`group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs cursor-pointer transition ${
-                            activeChatId === c.id
-                              ? 'bg-indigo-100/80 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-200 font-semibold'
-                              : 'hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                            <span className="truncate">{c.title}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteChat(e, c.id)}
-                            aria-label="Delete chat"
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-500 opacity-70 sm:opacity-0 group-hover:opacity-100 transition shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
+                  );
+                })
               )}
             </div>
 
-            {/* Sidebar Footer: Settings + Back to Admin */}
-            <div className="p-3 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
-              <button
-                type="button"
-                onClick={() => openSettings('usage')}
-                className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
-              >
-                <Settings className="w-4 h-4 text-slate-500" />
-                <span>Settings, Usage & Personas</span>
-              </button>
+            {/* Clean Gemini-Style Footer: User Avatar + Name + Settings Gear + Back Pill */}
+            <div className="p-3 border-t border-slate-200/80 dark:border-white/10 space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => openSettings('profile')}
+                  className="flex items-center gap-2.5 min-w-0 text-left"
+                >
+                  <div className="w-9 h-9 rounded-full bg-indigo-600 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                    {adminInitial}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">{adminProfile.name || 'Admin'}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {adminProfile.is_super_admin ? 'Super Admin' : 'AI Access'}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSettings('usage')}
+                  title="AI Settings"
+                  aria-label="AI Settings"
+                  className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 transition shrink-0"
+                >
+                  <Settings className="w-5 h-5" />
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={onExit}
-                className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
               >
-                <ArrowLeft className="w-4 h-4 text-slate-500" />
-                <span>Back to Admin Dashboard</span>
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Admin</span>
               </button>
             </div>
           </aside>
@@ -736,9 +783,9 @@ export default function AiWorkspace({
       )}
 
       {/* ===================================================================
-       * FULL-BLEED CHAT CANVAS (Edge-to-Edge, No Nested Box)
+       * FULL-BLEED CHAT CANVAS (overscroll-contain prevents browser bar jump)
        * ================================================================= */}
-      <main className="flex-1 overflow-y-auto px-4 sm:px-6">
+      <main className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6">
         <div className="max-w-3xl mx-auto py-5 space-y-6">
           {!configured && (
             <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-4 text-xs text-amber-800 dark:text-amber-200">
@@ -760,7 +807,7 @@ export default function AiWorkspace({
               <Loader2 className="w-4 h-4 animate-spin" /> Loading conversation...
             </div>
           ) : messages.length === 0 ? (
-            <div className="min-h-[55vh] flex flex-col items-center justify-center text-center px-2 space-y-5">
+            <div className="min-h-[52vh] flex flex-col items-center justify-center text-center px-2 space-y-5">
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-sky-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
                 <Sparkles className="w-6 h-6 text-white" />
               </div>
@@ -774,8 +821,8 @@ export default function AiWorkspace({
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 max-w-lg pt-1">
                 {[
-                  'Summarize a PDF or textbook image',
-                  'Generate 10 high-yield MCQs from my notes',
+                  'Summarize a PDF or image',
+                  'Generate 10 high-yield MCQs',
                   'Explain a tricky concept simply',
                 ].map((suggestion) => (
                   <button
@@ -793,11 +840,25 @@ export default function AiWorkspace({
             messages.map((m, idx) => {
               const msgKey = String(m.id || idx);
               if (m.role === 'user') {
+                const imgAtts = (m.attachments || []).filter((a) => a.previewUrl);
+                const otherAtts = (m.attachments || []).filter((a) => !a.previewUrl);
                 return (
-                  <div key={msgKey} className="flex flex-col items-end gap-1.5">
-                    {Array.isArray(m.attachments) && m.attachments.length > 0 && (
+                  <div key={msgKey} className="flex flex-col items-end gap-2">
+                    {imgAtts.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-2 max-w-[85%]">
+                        {imgAtts.map((att, ai) => (
+                          <img
+                            key={ai}
+                            src={att.previewUrl}
+                            alt={att.name}
+                            className="w-24 h-20 object-cover rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {otherAtts.length > 0 && (
                       <div className="flex flex-wrap justify-end gap-1.5 max-w-[85%]">
-                        {m.attachments.map((att, ai) => (
+                        {otherAtts.map((att, ai) => (
                           <span
                             key={ai}
                             className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300"
@@ -873,7 +934,7 @@ export default function AiWorkspace({
                     </div>
                   )}
 
-                  {/* Subtle Footer: Model, Tokens & Copy */}
+                  {/* Subtle Footer: Copy, Model, Tokens */}
                   <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-0.5">
                     <button
                       type="button"
@@ -907,17 +968,17 @@ export default function AiWorkspace({
       </main>
 
       {/* ===================================================================
-       * FLOATING PILL COMPOSER AT BOTTOM (Auto-growing, Zero Clipping)
+       * CENTERED MODE PILL + GEMINI-STYLE COMPOSER WITH IMAGE THUMBNAILS
        * ================================================================= */}
-      <footer className="shrink-0 px-3 sm:px-6 pb-3 pt-2 bg-gradient-to-t from-white via-white dark:from-slate-950 dark:via-slate-950 to-transparent">
+      <footer className="shrink-0 px-3 sm:px-6 pb-3 pt-1.5 bg-white dark:bg-slate-950">
         <div className="max-w-3xl mx-auto space-y-2">
-          {/* Compact Mode Switcher Pill */}
-          <div className="flex items-center justify-between gap-2 px-1">
+          {/* Centered Chat | Extract MCQs Toggle */}
+          <div className="flex items-center justify-center">
             <div className="inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-900 p-0.5 border border-slate-200/80 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setMode('chat')}
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`rounded-full px-4 py-1 text-xs font-semibold transition ${
                   mode === 'chat'
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -928,7 +989,7 @@ export default function AiWorkspace({
               <button
                 type="button"
                 onClick={() => setMode('extract_mcqs')}
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                className={`rounded-full px-4 py-1 text-xs font-semibold transition ${
                   mode === 'extract_mcqs'
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -937,107 +998,125 @@ export default function AiWorkspace({
                 Extract MCQs
               </button>
             </div>
-            {files.length > 0 && (
-              <span className="text-[11px] font-medium text-slate-400">{files.length}/5 files attached</span>
-            )}
           </div>
 
-          {/* Attached Files Strip */}
-          {files.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 px-1">
-              {files.map((f, idx) => (
-                <span
-                  key={idx}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300"
-                >
-                  <span className="truncate max-w-[160px]">{f.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setFiles((prev) => prev.filter((_, i) => i !== idx))}
-                    className="hover:text-rose-500"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Rounded Pill Input Bar */}
+          {/* Unified Rounded Composer Card (Thumbnails inside top + Input row below) */}
           <form
             onSubmit={handleSend}
-            className="flex items-end gap-2 rounded-3xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-2 focus-within:border-indigo-500 dark:focus-within:border-indigo-500 transition shadow-sm"
+            className="rounded-3xl bg-slate-100 dark:bg-[#1e1f20] border border-slate-200/80 dark:border-white/10 px-3 py-2 focus-within:border-indigo-500 dark:focus-within:border-indigo-400 transition shadow-sm"
           >
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.md"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              title="Attach image or PDF"
-              className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition"
-            >
-              <Paperclip className="w-5 h-5" />
-            </button>
+            {/* Horizontal Image / File Thumbnail Strip inside Composer */}
+            {attachedFiles.length > 0 && (
+              <div className="flex items-center gap-2.5 overflow-x-auto pb-2.5 pt-1 mb-1">
+                {attachedFiles.map((att, idx) => (
+                  <div key={idx} className="relative shrink-0">
+                    {att.previewUrl ? (
+                      <div className="w-24 h-14 rounded-2xl overflow-hidden border border-slate-300/80 dark:border-white/15 bg-black/20">
+                        <img
+                          src={att.previewUrl}
+                          alt={att.file.name}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="h-14 max-w-[160px] rounded-2xl border border-slate-300/80 dark:border-white/15 bg-white dark:bg-slate-900 px-3 flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-indigo-500 shrink-0" />
+                        <span className="text-xs font-medium truncate">{att.file.name}</span>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeAttachedFile(idx)}
+                      aria-label="Remove file"
+                      className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-white dark:bg-slate-100 text-slate-900 shadow-md flex items-center justify-center hover:scale-105 transition"
+                    >
+                      <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                mode === 'extract_mcqs'
-                  ? 'Paste notes or attach PDF/images to extract MCQs...'
-                  : `Ask ${activePersona?.name || 'QuizSpark AI'}...`
-              }
-              className="flex-1 bg-transparent resize-none outline-none text-sm sm:text-[15px] leading-relaxed py-1.5 max-h-40 placeholder:text-slate-400"
-            />
+            <div className="flex items-end gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.md"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach image or PDF"
+                className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/10 transition"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
 
-            <button
-              type="submit"
-              disabled={sending || (!input.trim() && files.length === 0)}
-              aria-label="Send message"
-              className="shrink-0 w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white flex items-center justify-center transition"
-            >
-              <Send className="w-4 h-4" />
-            </button>
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  mode === 'extract_mcqs'
+                    ? 'Paste notes or attach files...'
+                    : `Ask ${activePersona?.name || 'QuizSpark AI'}...`
+                }
+                className={`flex-1 bg-transparent resize-none outline-none text-sm sm:text-[15px] leading-relaxed py-1.5 max-h-40 placeholder:text-slate-400 ${
+                  !input ? 'overflow-hidden whitespace-nowrap' : 'overflow-y-auto'
+                }`}
+              />
+
+              <button
+                type="submit"
+                disabled={sending || (!input.trim() && attachedFiles.length === 0)}
+                aria-label="Send message"
+                className="shrink-0 w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-35 text-white flex items-center justify-center transition"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </div>
           </form>
         </div>
       </footer>
 
       {/* ===================================================================
-       * AI SETTINGS MODAL (Token Usage, Your Info, Personas, Models)
+       * TRUE FULL-SCREEN AI SETTINGS PAGE (No Clipping, Fits All 4 Tabs)
        * ================================================================= */}
       {settingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs" onClick={() => setSettingsOpen(false)} />
-          <div className="relative z-10 w-full max-w-2xl max-h-[88dvh] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2 font-bold text-base">
-                <Settings className="w-5 h-5 text-indigo-500" />
-                <span>AI Settings</span>
-              </div>
+        <div className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 overscroll-none">
+          {/* Full-screen Settings Header */}
+          <header className="shrink-0 h-14 px-3 sm:px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Back to chat"
+                className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition"
               >
-                <X className="w-5 h-5" />
+                <ArrowLeft className="w-5 h-5" />
               </button>
+              <span className="font-bold text-base">AI Settings</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </header>
 
-            {/* Settings Tabs */}
-            <div className="px-4 pt-3 pb-2 border-b border-slate-200 dark:border-slate-800 flex gap-1.5 overflow-x-auto">
+          {/* 4-Column Non-Clipping Tab Strip */}
+          <div className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+            <div className="max-w-3xl mx-auto grid grid-cols-4 gap-1.5">
               {[
-                { id: 'usage', label: 'Token Usage', icon: BarChart3 },
-                { id: 'profile', label: 'Your Info', icon: User },
+                { id: 'usage', label: 'Usage', icon: BarChart3 },
+                { id: 'profile', label: 'Info', icon: User },
                 { id: 'personas', label: 'Personas', icon: UserCircle2 },
                 { id: 'models', label: 'Models', icon: Cpu },
               ].map(({ id, label, icon: Icon }) => (
@@ -1045,25 +1124,27 @@ export default function AiWorkspace({
                   key={id}
                   type="button"
                   onClick={() => setSettingsTab(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                  className={`flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 rounded-2xl py-2 px-1 text-[11px] sm:text-xs font-semibold transition ${
                     settingsTab === id
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-4 h-4 shrink-0" />
                   <span>{label}</span>
                 </button>
               ))}
             </div>
+          </div>
 
-            {/* Modal Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Full-screen Settings Body */}
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5">
+            <div className="max-w-3xl mx-auto space-y-5">
               {/* TAB 1: TOKEN USAGE */}
               {settingsTab === 'usage' && (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   {loadingUsage || !usage ? (
-                    <div className="py-10 text-center text-sm text-slate-400">Loading token usage...</div>
+                    <div className="py-12 text-center text-sm text-slate-400">Loading token usage...</div>
                   ) : (
                     <>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1074,7 +1155,7 @@ export default function AiWorkspace({
                         ].map((card) => (
                           <div
                             key={card.label}
-                            className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4"
+                            className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4"
                           >
                             <div className="text-xs font-semibold text-slate-500">{card.label}</div>
                             <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1">
@@ -1093,20 +1174,20 @@ export default function AiWorkspace({
                           <p className="text-xs text-slate-400">No AI replies recorded yet.</p>
                         ) : (
                           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-                            <table className="w-full text-left text-xs">
-                              <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500">
+                            <table className="w-full text-left text-xs sm:text-sm">
+                              <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500">
                                 <tr>
-                                  <th className="px-3.5 py-2.5 font-semibold">Model</th>
-                                  <th className="px-3.5 py-2.5 font-semibold">Replies</th>
-                                  <th className="px-3.5 py-2.5 font-semibold">Total Tokens</th>
+                                  <th className="px-4 py-3 font-semibold">Model</th>
+                                  <th className="px-4 py-3 font-semibold">Replies</th>
+                                  <th className="px-4 py-3 font-semibold">Total Tokens</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                                 {usage.by_model.map((row) => (
                                   <tr key={row.model_id}>
-                                    <td className="px-3.5 py-2.5 font-mono font-medium">{row.model_id}</td>
-                                    <td className="px-3.5 py-2.5">{row.replies}</td>
-                                    <td className="px-3.5 py-2.5 font-semibold">{formatNumber(row.total_tokens)}</td>
+                                    <td className="px-4 py-3 font-mono font-medium">{row.model_id}</td>
+                                    <td className="px-4 py-3">{row.replies}</td>
+                                    <td className="px-4 py-3 font-semibold">{formatNumber(row.total_tokens)}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -1122,13 +1203,18 @@ export default function AiWorkspace({
               {/* TAB 2: YOUR INFO */}
               {settingsTab === 'profile' && (
                 <form onSubmit={handleSaveProfile} className="space-y-4">
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-bold text-sm">{adminProfile.name}</div>
-                      <div className="text-xs text-slate-500">{adminProfile.email}</div>
+                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-full bg-indigo-600 text-white font-bold flex items-center justify-center shrink-0">
+                        {adminInitial}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">{adminProfile.name}</div>
+                        <div className="text-xs text-slate-500 truncate">{adminProfile.email}</div>
+                      </div>
                     </div>
-                    <span className="rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 px-3 py-1 text-xs font-bold">
-                      {adminProfile.is_super_admin ? 'Super Admin' : 'Admin (AI Enabled)'}
+                    <span className="shrink-0 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 px-3 py-1 text-xs font-bold">
+                      {adminProfile.is_super_admin ? 'Super Admin' : 'AI Access'}
                     </span>
                   </div>
 
@@ -1140,11 +1226,11 @@ export default function AiWorkspace({
                       Shared silently with any persona you use (e.g., preferred formatting, exam style, or subjects).
                     </p>
                     <textarea
-                      rows={4}
+                      rows={5}
                       value={aboutMeDraft}
                       onChange={(e) => setAboutMeDraft(e.target.value)}
                       placeholder="Example: Keep answers concise with bullet points. I prefer clean Markdown tables for comparisons..."
-                      className="w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3.5 text-sm outline-none focus:border-indigo-500"
+                      className="w-full rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-3.5 text-sm outline-none focus:border-indigo-500"
                     />
                   </div>
 
@@ -1153,7 +1239,7 @@ export default function AiWorkspace({
                   <button
                     type="submit"
                     disabled={savingProfile}
-                    className="rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-5 py-2.5 text-xs sm:text-sm transition"
+                    className="rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold px-5 py-2.5 text-sm transition"
                   >
                     {savingProfile ? 'Saving...' : 'Save Info'}
                   </button>
@@ -1163,7 +1249,7 @@ export default function AiWorkspace({
               {/* TAB 3: PERSONAS */}
               {settingsTab === 'personas' && (
                 <div className="space-y-5">
-                  <form onSubmit={handleSavePersona} className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                  <form onSubmit={handleSavePersona} className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-bold">
                         {editingPersonaId ? 'Edit Persona' : 'Create New Persona'}
@@ -1180,12 +1266,12 @@ export default function AiWorkspace({
                         value={pName}
                         onChange={(e) => setPName(e.target.value)}
                         placeholder="Persona name (e.g. Strict MCQ Writer)"
-                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm"
                       />
                       <select
                         value={pModel}
                         onChange={(e) => setPModel(e.target.value)}
-                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm"
                       >
                         <option value="">Default Model (Auto)</option>
                         {models.map((m) => (
@@ -1197,19 +1283,19 @@ export default function AiWorkspace({
                       value={pDesc}
                       onChange={(e) => setPDesc(e.target.value)}
                       placeholder="Short description (optional)"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm"
                     />
                     <textarea
-                      rows={3}
+                      rows={4}
                       value={pPrompt}
                       onChange={(e) => setPPrompt(e.target.value)}
                       placeholder="System instructions (how this persona should think, write, and format responses)..."
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-xs sm:text-sm"
+                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-sm"
                     />
                     {personaMsg && <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{personaMsg}</p>}
                     <button
                       type="submit"
-                      className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 text-xs sm:text-sm transition"
+                      className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 text-sm transition"
                     >
                       {editingPersonaId ? 'Save Changes' : 'Create Persona'}
                     </button>
@@ -1220,7 +1306,7 @@ export default function AiWorkspace({
                     {personas.map((p) => (
                       <div
                         key={p.id}
-                        className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-start justify-between gap-3"
+                        className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-start justify-between gap-3"
                       >
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex items-center gap-2">
@@ -1271,7 +1357,7 @@ export default function AiWorkspace({
               {/* TAB 4: MODELS */}
               {settingsTab === 'models' && (
                 <div className="space-y-4">
-                  <form onSubmit={handleAddModel} className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                  <form onSubmit={handleAddModel} className="rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
                     <h3 className="text-sm font-bold">Add Gemini Model</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <input
@@ -1279,19 +1365,19 @@ export default function AiWorkspace({
                         value={newModelId}
                         onChange={(e) => setNewModelId(e.target.value)}
                         placeholder="Model ID (e.g. gemini-3.8-flash)"
-                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm font-mono"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono"
                       />
                       <input
                         value={newModelName}
                         onChange={(e) => setNewModelName(e.target.value)}
                         placeholder="Display Name (optional)"
-                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm"
+                        className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm"
                       />
                     </div>
                     {modelMsg && <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{modelMsg}</p>}
                     <button
                       type="submit"
-                      className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 text-xs sm:text-sm transition"
+                      className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2.5 text-sm transition"
                     >
                       Add Model
                     </button>
@@ -1301,7 +1387,7 @@ export default function AiWorkspace({
                     {models.map((m) => (
                       <div
                         key={m.id}
-                        className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-center justify-between gap-3"
+                        className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3"
                       >
                         <div>
                           <div className="font-bold text-sm">{m.display_name}</div>

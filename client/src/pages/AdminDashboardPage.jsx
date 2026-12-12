@@ -88,6 +88,23 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
       .finally(() => setLoadingAuth(false));
   }, [navigate]);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtml = html.style.overflow;
+    const prevBody = body.style.overflow;
+    const prevOverscroll = body.style.overscrollBehavior;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+    return () => {
+      html.style.overflow = prevHtml;
+      body.style.overflow = prevBody;
+      body.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [menuOpen]);
+
   function handleLogout() {
     setAdminToken('');
     navigate('/admin/login', { replace: true });
@@ -226,7 +243,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
               </button>
             </div>
 
-            <nav className="flex-1 min-h-0 px-3 py-3 space-y-1 overflow-y-auto overscroll-contain">
+            <nav className="flex-1 min-h-0 px-3 py-3 space-y-1 overflow-y-auto overscroll-contain overscroll-contain">
               {tabs.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -1096,7 +1113,7 @@ function BulkImportSection({ meta, canManageBank, onSaved }) {
             </div>
           </div>
 
-          <div className="space-y-4 max-h-[650px] overflow-y-auto pr-1">
+          <div className="space-y-4 max-h-[650px] overflow-y-auto overscroll-contain pr-1">
             {queue.map((item, idx) => (
               <div
                 key={item.temp_id || idx}
@@ -1653,7 +1670,7 @@ function DraftsSection({ meta, canManageBank, onChanged }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
           <form
             onSubmit={(e) => handleSaveEdit(e, false)}
-            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
+            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[90vh] overflow-y-auto overscroll-contain space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Edit Draft #{editingMcq.id}</h3>
@@ -2024,7 +2041,7 @@ function QuestionBankSection({ meta, onChanged }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
+            className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[90vh] overflow-y-auto overscroll-contain space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Edit MCQ #{editingMcq.id}</h3>
@@ -2360,7 +2377,7 @@ function AnalyticsSection() {
 
       {selectedLearner && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 max-h-[85vh] overflow-y-auto space-y-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 max-h-[85vh] overflow-y-auto overscroll-contain space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold">{selectedLearner.learner.name}</h3>
@@ -3147,7 +3164,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
                     Find
                   </button>
                 </div>
-                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+                <div className="max-h-60 overflow-y-auto overscroll-contain space-y-1.5 pr-1">
                   {loadingBank ? (
                     <p className="text-xs text-slate-500 py-3 text-center">Loading bank MCQs...</p>
                   ) : bankItems.length === 0 ? (
@@ -3396,7 +3413,7 @@ function PublishedTestsSection({ meta, canCreateTests, canViewTestResults }) {
       {/* Results & Question-by-Question Inspector Modal */}
       {resultsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[88vh] overflow-y-auto space-y-4 shadow-2xl">
+          <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 max-h-[88vh] overflow-y-auto overscroll-contain space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-lg font-bold">{resultsModal.test.title} — Results</h3>
@@ -3834,7 +3851,7 @@ function AiAssistantSection({ meta, canManageBank, onSaved }) {
 
       {/* Chat Messages Area */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-        <div className="min-h-[240px] max-h-[460px] overflow-y-auto space-y-3 pr-1">
+        <div className="min-h-[240px] max-h-[460px] overflow-y-auto overscroll-contain space-y-3 pr-1">
           {messages.length === 0 ? (
             <div className="py-10 text-center space-y-2 text-slate-500">
               <Bot className="w-8 h-8 mx-auto text-indigo-500 opacity-80" />
@@ -4041,7 +4058,7 @@ function AiAssistantSection({ meta, canManageBank, onSaved }) {
             />
           </div>
 
-          <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+          <div className="space-y-3 max-h-[380px] overflow-y-auto overscroll-contain pr-1">
             {extractedMcqs.map((q, i) => (
               <div
                 key={q.temp_id || i}

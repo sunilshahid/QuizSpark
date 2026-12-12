@@ -1,5 +1,30 @@
 import React, { useState } from 'react';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import { Copy, Check } from 'lucide-react';
+
+function renderMathHtml(tex, displayMode = false) {
+  try {
+    return katex.renderToString(tex.trim(), {
+      displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    });
+  } catch (_e) {
+    return tex;
+  }
+}
+
+function MathBlock({ tex }) {
+  const html = renderMathHtml(tex, true);
+  return (
+    <div
+      className="my-3 overflow-x-auto py-1 text-center"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
 
 function CodeBlock({ language, code }) {
   const [copied, setCopied] = useState(false);
@@ -30,11 +55,12 @@ function CodeBlock({ language, code }) {
   );
 }
 
-// Inline parser: **bold**, *italic*, `code`, [label](url)
+// Inline parser: $$display$$, $inline math$, `code`, **bold**, __bold__, [label](url), *italic*
 function renderInline(text, keyPrefix = 'in') {
   if (!text) return null;
   const tokens = [];
-  const regex = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\[[^\]]+\]\([^)]+\)|\*[^*\n]+\*)/g;
+  const regex =
+    /(\$\$[\s\S]+?\$\$|\$(?!\s)(?:\\.|[^$\n\\])+?(?<!\s)\$|`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\[[^\]]+\]\([^)]+\)|\*[^*\n]+\*)/g;
   let lastIndex = 0;
   let match;
   let idx = 0;
@@ -46,7 +72,25 @@ function renderInline(text, keyPrefix = 'in') {
     const token = match[0];
     const key = `${keyPrefix}-${idx++}`;
 
-    if (token.startsWith('`') && token.endsWith('`')) {
+    if (token.startsWith('$$') && token.endsWith('$$') && token.length > 4) {
+      const html = renderMathHtml(token.slice(2, -2), true);
+      tokens.push(
+        <span
+          key={key}
+          className="block my-2 overflow-x-auto text-center"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    } else if (token.startsWith('$') && token.endsWith('$') && token.length > 2) {
+      const html = renderMathHtml(token.slice(1, -1), false);
+      tokens.push(
+        <span
+          key={key}
+          className="inline-block align-baseline max-w-full overflow-x-auto"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
       tokens.push(
         <code
           key={key}
@@ -118,29 +162,51 @@ export default function MarkdownView({ content }) {
 
   while (i < lines.length) {
     const line = lines[i];
+    const trimmed = line.trim();
 
     // Fenced code block
-    if (/^```/.test(line.trim())) {
-      const lang = line.trim().slice(3).trim();
+    if (/^```/.test(trimmed)) {
+      const lang = trimmed.slice(3).trim();
       const codeLines = [];
       i++;
       while (i < lines.length && !/^```/.test(lines[i].trim())) {
         codeLines.push(lines[i]);
         i++;
       }
-      i++; // skip closing ```
+      i++;
       blocks.push(<CodeBlock key={`code-${i}`} language={lang} code={codeLines.join('\n')} />);
       continue;
     }
 
+    // Standalone multi-line or single-line $$ display math block
+    if (trimmed.startsWith('$$')) {
+      if (trimmed.endsWith('$$') && trimmed.length > 4) {
+        blocks.push(<MathBlock key={`math-${i}`} tex={trimmed.slice(2, -2)} />);
+        i++;
+        continue;
+      }
+      const mathLines = [trimmed.slice(2)];
+      i++;
+      while (i < lines.length && !lines[i].trim().endsWith('$$')) {
+        mathLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) {
+        mathLines.push(lines[i].trim().slice(0, -2));
+        i++;
+      }
+      blocks.push(<MathBlock key={`math-${i}`} tex={mathLines.join('\n')} />);
+      continue;
+    }
+
     // Blank line
-    if (!line.trim()) {
+    if (!trimmed) {
       i++;
       continue;
     }
 
     // Horizontal rule
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(<hr key={`hr-${i}`} className="my-4 border-slate-200 dark:border-slate-800" />);
       i++;
       continue;
@@ -266,12 +332,13 @@ export default function MarkdownView({ content }) {
       continue;
     }
 
-    // Regular paragraph (collect consecutive non-special lines)
+    // Regular paragraph
     const paraLines = [];
     while (
       i < lines.length &&
       lines[i].trim() &&
       !/^```/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith('$$') &&
       !/^(#{1,4})\s+/.test(lines[i]) &&
       !/^\s*[-*•]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i]) &&
