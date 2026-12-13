@@ -501,12 +501,19 @@ async function initDb() {
         part_index INTEGER NOT NULL DEFAULT 1,
         part_label VARCHAR(160) NOT NULL DEFAULT '',
         page_range VARCHAR(60) NOT NULL DEFAULT '',
+        start_page INTEGER NOT NULL DEFAULT 1,
+        end_page INTEGER NOT NULL DEFAULT 1,
         size_bytes INTEGER NOT NULL DEFAULT 0,
         gemini_document_name VARCHAR(255) NOT NULL DEFAULT '',
         status VARCHAR(30) NOT NULL DEFAULT 'ready',
         error_message TEXT NOT NULL DEFAULT '',
+        retry_data BYTEA,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE bookly_source_parts ADD COLUMN IF NOT EXISTS start_page INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE bookly_source_parts ADD COLUMN IF NOT EXISTS end_page INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE bookly_source_parts ADD COLUMN IF NOT EXISTS retry_data BYTEA;
 
       CREATE TABLE IF NOT EXISTS bookly_messages (
         id SERIAL PRIMARY KEY,

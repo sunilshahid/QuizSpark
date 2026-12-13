@@ -21,6 +21,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Scissors,
   Sparkles,
   Sun,
   Trash2,
@@ -357,6 +358,18 @@ export default function BooklyLmWorkspace({
       if (Array.isArray(fresh.sources)) setSources(fresh.sources);
     } catch (err) {
       setError(err.message || 'Could not delete part.');
+    }
+  }
+
+  async function handleSplitSourcePart(sourceId, partId) {
+    if (!activeNotebook) return;
+    setError('');
+    try {
+      await api.splitBooklySourcePart(activeNotebook.id, sourceId, partId);
+      const fresh = await api.getBooklyNotebook(activeNotebook.id);
+      if (Array.isArray(fresh.sources)) setSources(fresh.sources);
+    } catch (err) {
+      setError(err.message || 'Could not split failed part.');
     }
   }
 
@@ -1123,14 +1136,27 @@ export default function BooklyLmWorkspace({
                               )}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSourcePart(src.id, part.id)}
-                            aria-label={`Remove ${part.part_label}`}
-                            className="p-1 text-slate-400 hover:text-rose-500 shrink-0"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {part.status === 'error' && part.can_split && (
+                              <button
+                                type="button"
+                                onClick={() => handleSplitSourcePart(src.id, part.id)}
+                                title="Split this failed part in half and re-index"
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 text-[10px] font-semibold transition"
+                              >
+                                <Scissors className="w-3 h-3" />
+                                <span>Split</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSourcePart(src.id, part.id)}
+                              aria-label={`Remove ${part.part_label}`}
+                              className="p-1 text-slate-400 hover:text-rose-500"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       );
                     })}

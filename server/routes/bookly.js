@@ -174,6 +174,8 @@ async function splitPdfUnderLimit(pdfBuffer, maxBytes = PDF_CHUNK_MAX_BYTES) {
     return [
       {
         partIndex: 1,
+        startPage: 1,
+        endPage: 1,
         pageRange: 'p. 1',
         bytes: pdfBuffer,
         sizeBytes: pdfBuffer.length,
@@ -214,6 +216,8 @@ async function splitPdfUnderLimit(pdfBuffer, maxBytes = PDF_CHUNK_MAX_BYTES) {
     const toPage = start + count;
     chunks.push({
       partIndex,
+      startPage: fromPage,
+      endPage: toPage,
       pageRange: fromPage === toPage ? `p. ${fromPage}` : `pp. ${fromPage}-${toPage}`,
       bytes: savedBytes,
       sizeBytes: savedBytes.length,
@@ -277,14 +281,58 @@ async function uploadBufferToStoreWithRetry(ai, { buffer, mimeType, displayName,
   throw lastErr;
 }
 
+function makeSplitChildLabels(parentLabel) {
+  const base = String(parentLabel || 'Part 1').replace(/\/\d+$/, '').trim();
+  if (/[a-z]$/i.test(base)) {
+    return [`${base}1`, `${base}2`];
+  }
+  return [`${base}a`, `${base}b`];
+}
+
+async function recalculateSourceStatus(sourceId) {
+  const remaining = await pool.query(
+    `SELECT id, status, size_bytes, error_message FROM bookly_source_parts WHERE source_id = $1`,
+    [sourceId]
+  );
+  if (remaining.rows.length === 0) return null;
+  const total = remaining.rows.length;
+  const ready = remaining.rows.filter((r) => r.status === 'ready').length;
+  const indexing = remaining.rows.filter((r) => r.status === 'indexing').length;
+  const failed = remaining.rows.filter((r) => r.status === 'error');
+  const totalBytes = remaining.rows.reduce((sum, r) => sum + Number(r.size_bytes || 0), 0);
+
+  let status = 'ready';
+  let errMsg = '';
+  if (indexing > 0) {
+    status = 'indexing';
+    errMsg = '';
+  } else if (ready === total) {
+    status = 'ready';
+    errMsg = '';
+  } else if (ready > 0) {
+    status = 'partial';
+    errMsg = `${ready}/${total} parts ready; ${failed.length} failed (${failed[0]?.error_message || 'Indexing failed'})`;
+  } else {
+    status = 'error';
+    errMsg = failed[0]?.error_message || 'All parts failed to index.';
+  }
+
+  await pool.query(
+    `UPDATE bookly_sources SET part_count = $1, size_bytes = $2, status = $3, error_message = $4 WHERE id = $5`,
+    [total, totalBytes, status, errMsg, sourceId]
+  );
+  return status;
+}
+
 async function attachPartsToSources(sources) {
   if (!sources || sources.length === 0) return [];
   const ids = sources.map((s) => s.id);
   const partsRes = await pool.query(
-    `SELECT id, source_id, part_index, part_label, page_range, size_bytes, gemini_document_name, status, error_message, created_at
+    `SELECT id, source_id, part_index, part_label, page_range, start_page, end_page, size_bytes,
+            gemini_document_name, status, error_message, (retry_data IS NOT NULL) AS can_split, created_at
      FROM bookly_source_parts
      WHERE source_id = ANY($1::int[])
-     ORDER BY source_id ASC, part_index ASC`,
+     ORDER BY source_id ASC, start_page ASC, part_index ASC, id ASC`,
     [ids]
   );
   const bySource = new Map();
@@ -374,14 +422,14 @@ router.get('/notebooks', async (req, res, next) => {
   try {
     const { rows } = await pool.query(
       `SELECT n.id, n.name, n.default_book, n.store_name, n.model_id, n.created_at, n.updated_at,
+              a.name AS created_by_name,
               (SELECT COUNT(*)::int FROM bookly_sources s WHERE s.notebook_id = n.id) AS source_count,
               (SELECT COUNT(*)::int FROM bookly_sources s WHERE s.notebook_id = n.id AND s.status IN ('ready', 'partial')) AS ready_source_count,
               (SELECT COUNT(*)::int FROM bookly_messages m WHERE m.notebook_id = n.id) AS message_count
        FROM bookly_notebooks n
-       WHERE n.admin_id = $1
+       LEFT JOIN admins a ON a.id = n.admin_id
        ORDER BY n.updated_at DESC
-       LIMIT 100`,
-      [req.admin.id]
+       LIMIT 100`
     );
     res.json({ notebooks: rows });
   } catch (err) {
@@ -437,8 +485,8 @@ router.get('/notebooks/:id', async (req, res, next) => {
     const nbRes = await pool.query(
       `SELECT id, name, default_book, store_name, model_id, created_at, updated_at
        FROM bookly_notebooks
-       WHERE id = $1 AND admin_id = $2`,
-      [id, req.admin.id]
+       WHERE id = $1`,
+      [id]
     );
     if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -476,8 +524,8 @@ router.patch('/notebooks/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const existing = await pool.query(
-      'SELECT id, name, default_book, model_id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
-      [id, req.admin.id]
+      'SELECT id, name, default_book, model_id FROM bookly_notebooks WHERE id = $1',
+      [id]
     );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -489,9 +537,9 @@ router.patch('/notebooks/:id', async (req, res, next) => {
 
     const { rows } = await pool.query(
       `UPDATE bookly_notebooks SET name = $1, default_book = $2, model_id = $3, updated_at = NOW()
-       WHERE id = $4 AND admin_id = $5
+       WHERE id = $4
        RETURNING id, name, default_book, store_name, model_id, created_at, updated_at`,
-      [name, defaultBook, modelId, id, req.admin.id]
+      [name, defaultBook, modelId, id]
     );
     res.json({ notebook: rows[0] });
   } catch (err) {
@@ -504,8 +552,8 @@ router.delete('/notebooks/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const existing = await pool.query(
-      'SELECT id, store_name FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
-      [id, req.admin.id]
+      'SELECT id, store_name FROM bookly_notebooks WHERE id = $1',
+      [id]
     );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -519,7 +567,7 @@ router.delete('/notebooks/:id', async (req, res, next) => {
       }
     }
 
-    await pool.query('DELETE FROM bookly_notebooks WHERE id = $1 AND admin_id = $2', [id, req.admin.id]);
+    await pool.query('DELETE FROM bookly_notebooks WHERE id = $1', [id]);
     res.json({ deleted: true });
   } catch (err) {
     next(err);
@@ -531,8 +579,8 @@ router.delete('/notebooks/:id/messages', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     const existing = await pool.query(
-      'SELECT id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
-      [id, req.admin.id]
+      'SELECT id FROM bookly_notebooks WHERE id = $1',
+      [id]
     );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -553,8 +601,8 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
     }
     const notebookId = Number(req.params.id);
     const nbRes = await pool.query(
-      'SELECT id, name, store_name FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
-      [notebookId, req.admin.id]
+      'SELECT id, name, store_name FROM bookly_notebooks WHERE id = $1',
+      [notebookId]
     );
     if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -603,10 +651,10 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
       for (const chunk of pdfChunks) {
         const partLabel = `Part ${chunk.partIndex}/${pdfChunks.length}`;
         const partIns = await pool.query(
-          `INSERT INTO bookly_source_parts (source_id, part_index, part_label, page_range, size_bytes, status)
-           VALUES ($1, $2, $3, $4, $5, 'indexing')
-           RETURNING id, source_id, part_index, part_label, page_range, size_bytes, gemini_document_name, status, error_message, created_at`,
-          [sourceId, chunk.partIndex, partLabel, chunk.pageRange, chunk.sizeBytes]
+          `INSERT INTO bookly_source_parts (source_id, part_index, part_label, page_range, start_page, end_page, size_bytes, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'indexing')
+           RETURNING id, source_id, part_index, part_label, page_range, start_page, end_page, size_bytes, gemini_document_name, status, error_message, FALSE AS can_split, created_at`,
+          [sourceId, chunk.partIndex, partLabel, chunk.pageRange, chunk.startPage || 1, chunk.endPage || 1, chunk.sizeBytes]
         );
         initialParts.push(partIns.rows[0]);
         partJobs.push({
@@ -648,7 +696,7 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
 
               await pool.query(
                 `UPDATE bookly_source_parts
-                 SET status = 'ready', gemini_document_name = $1, error_message = ''
+                 SET status = 'ready', gemini_document_name = $1, error_message = '', retry_data = NULL
                  WHERE id = $2`,
                 [docName, job.partId]
               );
@@ -658,9 +706,9 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
               if (!firstError) firstError = cleanErr;
               await pool.query(
                 `UPDATE bookly_source_parts
-                 SET status = 'error', error_message = $1
-                 WHERE id = $2`,
-                [cleanErr, job.partId]
+                 SET status = 'error', error_message = $1, retry_data = $2
+                 WHERE id = $3`,
+                [cleanErr, job.bytes, job.partId]
               );
             }
             // Free chunk buffer reference after upload
@@ -742,8 +790,8 @@ router.delete('/notebooks/:id/sources/:sourceId', async (req, res, next) => {
     const sourceId = Number(req.params.sourceId);
 
     const nbRes = await pool.query(
-      'SELECT id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
-      [notebookId, req.admin.id]
+      'SELECT id FROM bookly_notebooks WHERE id = $1',
+      [notebookId]
     );
     if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -789,8 +837,8 @@ router.delete('/notebooks/:id/sources/:sourceId/parts/:partId', async (req, res,
     const partId = Number(req.params.partId);
 
     const nbRes = await pool.query(
-      'SELECT id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
-      [notebookId, req.admin.id]
+      'SELECT id FROM bookly_notebooks WHERE id = $1',
+      [notebookId]
     );
     if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 
@@ -845,6 +893,152 @@ router.delete('/notebooks/:id/sources/:sourceId/parts/:partId', async (req, res,
   }
 });
 
+
+// POST /api/bookly/notebooks/:id/sources/:sourceId/parts/:partId/split — Split a failed part in half (Part 9a / 9b) & re-index in background
+router.post('/notebooks/:id/sources/:sourceId/parts/:partId/split', async (req, res, next) => {
+  try {
+    if (!isAiConfigured()) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    }
+    const notebookId = Number(req.params.id);
+    const sourceId = Number(req.params.sourceId);
+    const partId = Number(req.params.partId);
+
+    const nbRes = await pool.query('SELECT id, name, store_name FROM bookly_notebooks WHERE id = $1', [notebookId]);
+    if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+    const notebook = nbRes.rows[0];
+
+    const partRes = await pool.query(
+      `SELECT p.id, p.part_index, p.part_label, p.page_range, p.start_page, p.end_page, p.retry_data,
+              s.file_name
+       FROM bookly_source_parts p
+       JOIN bookly_sources s ON s.id = p.source_id
+       WHERE p.id = $1 AND p.source_id = $2 AND s.notebook_id = $3`,
+      [partId, sourceId, notebookId]
+    );
+    if (partRes.rows.length === 0) return res.status(404).json({ error: 'Source part not found.' });
+    const part = partRes.rows[0];
+
+    if (!part.retry_data || part.retry_data.length === 0) {
+      return res.status(400).json({
+        error: 'Saved chunk data is not available for this older failed part. Re-upload the PDF once to enable 1-tap Split.',
+      });
+    }
+
+    const ai = getAiClient();
+    const baseTitle = String(part.file_name || 'source').replace(/\.pdf$/i, '');
+    const srcDoc = await PDFDocument.load(part.retry_data, { ignoreEncryption: true });
+    const pageCount = srcDoc.getPageCount();
+
+    const jobs = [];
+    if (pageCount >= 2) {
+      const mid = Math.ceil(pageCount / 2);
+      const [labelA, labelB] = makeSplitChildLabels(part.part_label);
+      const startPage = Number(part.start_page || 1);
+      const endPage = Number(part.end_page || startPage + pageCount - 1);
+
+      const halves = [
+        {
+          label: labelA,
+          indices: Array.from({ length: mid }, (_, i) => i),
+          fromPage: startPage,
+          toPage: startPage + mid - 1,
+        },
+        {
+          label: labelB,
+          indices: Array.from({ length: pageCount - mid }, (_, i) => mid + i),
+          fromPage: startPage + mid,
+          toPage: endPage,
+        },
+      ];
+
+      // Replace the failed part with its 2 smaller halves in exact page order
+      await pool.query('DELETE FROM bookly_source_parts WHERE id = $1', [partId]);
+
+      for (const h of halves) {
+        const subDoc = await PDFDocument.create();
+        const copied = await subDoc.copyPages(srcDoc, h.indices);
+        for (const page of copied) subDoc.addPage(page);
+        const bytes = Buffer.from(await subDoc.save());
+        const pageRange = h.fromPage === h.toPage ? `p. ${h.fromPage}` : `pp. ${h.fromPage}-${h.toPage}`;
+
+        const ins = await pool.query(
+          `INSERT INTO bookly_source_parts (source_id, part_index, part_label, page_range, start_page, end_page, size_bytes, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'indexing')
+           RETURNING id`,
+          [sourceId, part.part_index, h.label, pageRange, h.fromPage, h.toPage, bytes.length]
+        );
+        jobs.push({
+          partId: ins.rows[0].id,
+          partLabel: h.label,
+          pageRange,
+          bytes,
+        });
+      }
+    } else {
+      // Single-page chunk cannot be halved further — re-index it directly
+      await pool.query(
+        `UPDATE bookly_source_parts SET status = 'indexing', error_message = '' WHERE id = $1`,
+        [partId]
+      );
+      jobs.push({
+        partId,
+        partLabel: part.part_label,
+        pageRange: part.page_range,
+        bytes: Buffer.from(part.retry_data),
+      });
+    }
+
+    await recalculateSourceStatus(sourceId);
+
+    setImmediate(async () => {
+      try {
+        for (const job of jobs) {
+          const stillExists = await pool.query('SELECT id FROM bookly_sources WHERE id = $1', [sourceId]);
+          if (stillExists.rows.length === 0) break;
+
+          try {
+            const displayName = `${baseTitle} (${job.partLabel}, ${job.pageRange}).pdf`;
+            const { docName } = await uploadBufferToStoreWithRetry(ai, {
+              buffer: job.bytes,
+              mimeType: 'application/pdf',
+              displayName,
+              storeName: notebook.store_name,
+              customMetadata: [
+                { key: 'source_id', stringValue: String(sourceId) },
+                { key: 'part_id', stringValue: String(job.partId) },
+              ],
+            });
+            await pool.query(
+              `UPDATE bookly_source_parts
+               SET status = 'ready', gemini_document_name = $1, error_message = '', retry_data = NULL
+               WHERE id = $2`,
+              [docName, job.partId]
+            );
+          } catch (halfErr) {
+            const cleanErr = formatGeminiError(halfErr);
+            await pool.query(
+              `UPDATE bookly_source_parts
+               SET status = 'error', error_message = $1, retry_data = $2
+               WHERE id = $3`,
+              [cleanErr, job.bytes, job.partId]
+            );
+          }
+          job.bytes = null;
+        }
+        await recalculateSourceStatus(sourceId);
+        await pool.query('UPDATE bookly_notebooks SET updated_at = NOW() WHERE id = $1', [notebookId]);
+      } catch {
+        await recalculateSourceStatus(sourceId).catch(() => {});
+      }
+    });
+
+    res.status(202).json({ splitting: true, parts_created: jobs.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/bookly/notebooks/:id/chat/stream — Continuous Grounded Chat + Inline MCQ Generation Pipeline
 router.post('/notebooks/:id/chat/stream', async (req, res) => {
   if (!isAiConfigured()) {
@@ -870,8 +1064,8 @@ router.post('/notebooks/:id/chat/stream', async (req, res) => {
     const nbRes = await pool.query(
       `SELECT id, name, default_book, store_name, model_id
        FROM bookly_notebooks
-       WHERE id = $1 AND admin_id = $2`,
-      [notebookId, req.admin.id]
+       WHERE id = $1`,
+      [notebookId]
     );
     if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
 

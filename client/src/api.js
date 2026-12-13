@@ -171,6 +171,8 @@ export const api = {
     request(`/bookly/notebooks/${notebookId}/sources/${sourceId}`, { method: 'DELETE' }),
   deleteBooklySourcePart: (notebookId, sourceId, partId) =>
     request(`/bookly/notebooks/${notebookId}/sources/${sourceId}/parts/${partId}`, { method: 'DELETE' }),
+  splitBooklySourcePart: (notebookId, sourceId, partId) =>
+    request(`/bookly/notebooks/${notebookId}/sources/${sourceId}/parts/${partId}/split`, { method: 'POST' }),
   booklyChatStream: async (notebookId, payload, { signal, onEvent } = {}) => {
     const headers = { 'Content-Type': 'application/json' };
     const learnerToken = getLearnerToken();
