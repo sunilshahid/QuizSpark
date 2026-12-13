@@ -99,7 +99,7 @@ router.post('/admins', requireAdmin, requirePermission('can_create_admin'), asyn
         Boolean(can_create_tests),
         Boolean(can_view_test_results),
         Boolean(can_view_data),
-        Boolean(can_create_admin),
+        req.admin.is_super_admin ? Boolean(can_create_admin) : false,
         Boolean(can_use_ai),
         Boolean(can_use_bookly_lm),
         req.admin.id,
@@ -127,7 +127,7 @@ router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'),
       can_use_bookly_lm,
     } = req.body || {};
 
-    const target = await pool.query('SELECT id, is_super_admin FROM admins WHERE id = $1', [targetId]);
+    const target = await pool.query('SELECT id, is_super_admin, can_create_admin FROM admins WHERE id = $1', [targetId]);
     if (target.rows.length === 0) {
       return res.status(404).json({ error: 'Admin not found.' });
     }
@@ -148,7 +148,7 @@ router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'),
         Boolean(can_create_tests),
         Boolean(can_view_test_results),
         Boolean(can_view_data),
-        Boolean(can_create_admin),
+        req.admin.is_super_admin ? Boolean(can_create_admin) : Boolean(target.rows[0].can_create_admin),
         Boolean(can_use_ai),
         Boolean(can_use_bookly_lm),
         targetId,

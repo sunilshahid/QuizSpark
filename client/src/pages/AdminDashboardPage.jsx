@@ -357,7 +357,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
           {activeTab === 'bank' && canManageBank && <QuestionBankSection meta={meta} onChanged={refreshMeta} />}
           {activeTab === 'analytics' && canViewData && <AnalyticsSection />}
           {activeTab === 'requests' && canViewData && <RequestsSection />}
-          {activeTab === 'team' && canCreateAdmin && <TeamSection currentAdminId={admin.id} />}
+          {activeTab === 'team' && canCreateAdmin && <TeamSection currentAdminId={admin.id} isSuperAdmin={Boolean(admin.is_super_admin)} />}
         </div>
       </div>
     </>
@@ -2679,7 +2679,7 @@ function RequestsSection() {
 /* ============================================================================
  * 6. ADMIN TEAM & GRANULAR PERMISSIONS (RBAC)
  * ========================================================================== */
-function TeamSection({ currentAdminId }) {
+function TeamSection({ currentAdminId, isSuperAdmin }) {
   const [admins, setAdmins] = useState([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -2776,11 +2776,16 @@ function TeamSection({ currentAdminId }) {
             ['can_create_tests', 'Create, Pause & Delete Published Tests'],
             ['can_view_test_results', 'View Test Scores & Student Answers'],
             ['can_view_data', 'View Learner Data & Export CSV'],
-            ['can_create_admin', 'Create & Manage New Admins'],
             ['can_use_ai', 'AI Assistant Access (Private Chats & Personas)'],
             ['can_use_bookly_lm', 'Bookly LM Access (Notebooks & Source RAG)'],
+            ...(isSuperAdmin ? [['can_create_admin', 'Create & Manage New Admins (Super Admin Only)']] : []),
           ].map(([key, label]) => (
-            <label key={key} className="flex items-center gap-2.5 text-sm cursor-pointer">
+            <label
+              key={key}
+              className={`flex items-center gap-2.5 text-sm cursor-pointer ${
+                key === 'can_create_admin' ? 'pt-1.5 mt-1.5 border-t border-slate-200 dark:border-slate-800 text-amber-700 dark:text-amber-300 font-medium' : ''
+              }`}
+            >
               <input
                 type="checkbox"
                 checked={perms[key]}
@@ -2839,25 +2844,32 @@ function TeamSection({ currentAdminId }) {
                   ['can_create_tests', 'Make Tests'],
                   ['can_view_test_results', 'Test Results'],
                   ['can_view_data', 'Learner Data'],
-                  ['can_create_admin', 'Admins'],
                   ['can_use_ai', 'AI Access'],
                   ['can_use_bookly_lm', 'Bookly LM'],
-                ].map(([field, label]) => (
-                  <button
-                    key={field}
-                    type="button"
-                    disabled={a.is_super_admin}
-                    onClick={() => togglePerm(a, field)}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold border transition ${
-                      a[field]
-                        ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-400'
-                    }`}
-                  >
-                    {a[field] ? '✓ ' : '+ '}
-                    {label}
-                  </button>
-                ))}
+                  ['can_create_admin', 'Manage Admins'],
+                ].map(([field, label]) => {
+                  const locked = a.is_super_admin || (field === 'can_create_admin' && !isSuperAdmin);
+                  const isAdminRole = field === 'can_create_admin';
+                  return (
+                    <button
+                      key={field}
+                      type="button"
+                      disabled={locked}
+                      onClick={() => togglePerm(a, field)}
+                      title={field === 'can_create_admin' && !isSuperAdmin ? 'Only Super Admin can change this role' : undefined}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold border transition disabled:opacity-60 ${
+                        a[field]
+                          ? isAdminRole
+                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                            : 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {a[field] ? '✓ ' : '+ '}
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ))}

@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Copy,
   FileText,
   FolderPlus,
@@ -29,6 +30,9 @@ import {
 import { api } from '../api';
 import MarkdownView from './MarkdownView';
 import { useFullscreen } from '../utils/fullscreen';
+
+const ACCEPTED_SOURCE_FILES =
+  '.pdf,.pptx,.ppt,.docx,.doc,.xlsx,.xls,.csv,.txt,.md,.html,.htm,.json,.rtf,.png,.jpg,.jpeg,.webp,.gif';
 
 function formatBytes(bytes) {
   const n = Number(bytes || 0);
@@ -66,6 +70,9 @@ export default function BooklyLmWorkspace({
   const [messages, setMessages] = useState([]);
   const [loadingNotebook, setLoadingNotebook] = useState(false);
   const [mobileTab, setMobileTab] = useState('chat'); // 'chat' | 'sources'
+  const [expandedSources, setExpandedSources] = useState({});
+  const [deselectedSourceIds, setDeselectedSourceIds] = useState([]);
+  const [deselectedPartIds, setDeselectedPartIds] = useState([]);
 
   // Model & Thinking picker
   const [selectedModel, setSelectedModel] = useState('');
@@ -188,6 +195,9 @@ export default function BooklyLmWorkspace({
       const res = await api.getBooklyNotebook(id);
       setActiveNotebook(res.notebook);
       setSources(res.sources || []);
+      setExpandedSources({});
+      setDeselectedSourceIds([]);
+      setDeselectedPartIds([]);
       setMessages(res.messages || []);
       if (res.notebook?.model_id) setSelectedModel(res.notebook.model_id);
     } catch (err) {
@@ -201,6 +211,9 @@ export default function BooklyLmWorkspace({
     abortRef.current?.abort();
     setActiveNotebook(null);
     setSources([]);
+    setExpandedSources({});
+    setDeselectedSourceIds([]);
+    setDeselectedPartIds([]);
     setMessages([]);
     setPickerOpen(false);
     loadHome();
@@ -246,7 +259,12 @@ export default function BooklyLmWorkspace({
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        setUploadingStatus(`Uploading & indexing ${i + 1}/${files.length}: ${file.name}...`);
+        const isLargePdf = file.name.toLowerCase().endsWith('.pdf') && file.size > 10 * 1024 * 1024;
+        setUploadingStatus(
+          isLargePdf
+            ? `Splitting & indexing ${i + 1}/${files.length}: ${file.name}...`
+            : `Uploading & indexing ${i + 1}/${files.length}: ${file.name}...`
+        );
         const res = await api.uploadBooklySource(notebookId, file);
         if (res.source) onUploaded(res.source);
       }
@@ -254,6 +272,14 @@ export default function BooklyLmWorkspace({
     } catch (err) {
       setError(err.message || 'Source upload failed.');
       setUploadingStatus('');
+      // Refresh notebook sources so any newly failed source card & its error reason show up immediately
+      if (activeNotebook && activeNotebook.id === notebookId) {
+        api.getBooklyNotebook(notebookId)
+          .then((fresh) => {
+            if (Array.isArray(fresh.sources)) setSources(fresh.sources);
+          })
+          .catch(() => {});
+      }
     } finally {
       setUploadingSource(false);
     }
@@ -272,13 +298,126 @@ export default function BooklyLmWorkspace({
 
   async function handleDeleteSource(sourceId) {
     if (!activeNotebook) return;
-    if (!window.confirm('Remove this source from the notebook?')) return;
+    if (!window.confirm('Remove this source (and all its parts) from the notebook?')) return;
     try {
       await api.deleteBooklySource(activeNotebook.id, sourceId);
       setSources((prev) => prev.filter((s) => s.id !== sourceId));
+      setDeselectedSourceIds((prev) => prev.filter((id) => id !== sourceId));
     } catch (err) {
       setError(err.message || 'Could not delete source.');
     }
+  }
+
+  async function handleDeleteSourcePart(sourceId, partId) {
+    if (!activeNotebook) return;
+    if (!window.confirm('Remove this part from the notebook?')) return;
+    try {
+      await api.deleteBooklySourcePart(activeNotebook.id, sourceId, partId);
+      setDeselectedPartIds((prev) => prev.filter((id) => id !== partId));
+      const fresh = await api.getBooklyNotebook(activeNotebook.id);
+      if (Array.isArray(fresh.sources)) setSources(fresh.sources);
+    } catch (err) {
+      setError(err.message || 'Could not delete part.');
+    }
+  }
+
+  function isPartSelected(partId) {
+    return !deselectedPartIds.includes(partId);
+  }
+
+  function getSourceSelectionState(src) {
+    const readyParts = (src.parts || []).filter((p) => p.status === 'ready');
+    if (readyParts.length > 0) {
+      const checkedCount = readyParts.filter((p) => isPartSelected(p.id)).length;
+      if (checkedCount === 0) return 'none';
+      if (checkedCount === readyParts.length) return 'all';
+      return 'some';
+    }
+    if (src.status !== 'ready') return 'none';
+    return deselectedSourceIds.includes(src.id) ? 'none' : 'all';
+  }
+
+  function toggleSourceSelection(src) {
+    const readyParts = (src.parts || []).filter((p) => p.status === 'ready');
+    if (readyParts.length > 0) {
+      const state = getSourceSelectionState(src);
+      const partIds = readyParts.map((p) => p.id);
+      if (state === 'all') {
+        setDeselectedPartIds((prev) => [...new Set([...prev, ...partIds])]);
+      } else {
+        setDeselectedPartIds((prev) => prev.filter((id) => !partIds.includes(id)));
+      }
+      return;
+    }
+    if (src.status !== 'ready') return;
+    setDeselectedSourceIds((prev) =>
+      prev.includes(src.id) ? prev.filter((id) => id !== src.id) : [...prev, src.id]
+    );
+  }
+
+  function togglePartSelection(partId) {
+    setDeselectedPartIds((prev) =>
+      prev.includes(partId) ? prev.filter((id) => id !== partId) : [...prev, partId]
+    );
+  }
+
+  function toggleSelectAllSources() {
+    const allReadySingleIds = sources
+      .filter((s) => !(s.parts && s.parts.length > 0) && s.status === 'ready')
+      .map((s) => s.id);
+    const allReadyPartIds = sources.flatMap((s) =>
+      (s.parts || []).filter((p) => p.status === 'ready').map((p) => p.id)
+    );
+    const totalUnits = allReadySingleIds.length + allReadyPartIds.length;
+    if (totalUnits === 0) return;
+
+    const currentlyAllSelected =
+      allReadySingleIds.every((id) => !deselectedSourceIds.includes(id)) &&
+      allReadyPartIds.every((id) => !deselectedPartIds.includes(id));
+
+    if (currentlyAllSelected) {
+      setDeselectedSourceIds(allReadySingleIds);
+      setDeselectedPartIds(allReadyPartIds);
+    } else {
+      setDeselectedSourceIds([]);
+      setDeselectedPartIds([]);
+    }
+  }
+
+  function buildSelectionPayload() {
+    const selectedSourceIds = [];
+    const selectedPartIds = [];
+    let totalUnits = 0;
+    let selectedUnits = 0;
+
+    for (const s of sources) {
+      const readyParts = (s.parts || []).filter((p) => p.status === 'ready');
+      if (readyParts.length > 0) {
+        totalUnits += readyParts.length;
+        const checkedParts = readyParts.filter((p) => !deselectedPartIds.includes(p.id));
+        selectedUnits += checkedParts.length;
+        if (checkedParts.length === readyParts.length) {
+          selectedSourceIds.push(s.id);
+        } else {
+          for (const p of checkedParts) selectedPartIds.push(p.id);
+        }
+      } else if (s.status === 'ready') {
+        totalUnits += 1;
+        if (!deselectedSourceIds.includes(s.id)) {
+          selectedUnits += 1;
+          selectedSourceIds.push(s.id);
+        }
+      }
+    }
+
+    const selectionActive = totalUnits > 0 && selectedUnits < totalUnits;
+    return {
+      selection_active: selectionActive,
+      selected_source_ids: selectedSourceIds,
+      selected_part_ids: selectedPartIds,
+      selectedUnits,
+      totalUnits,
+    };
   }
 
   async function handleClearChat() {
@@ -298,9 +437,16 @@ export default function BooklyLmWorkspace({
     const trimmed = input.trim();
     if (!trimmed) return;
 
-    const readySources = sources.filter((s) => s.status === 'ready');
+    const readySources = sources.filter((s) => s.status === 'ready' || s.status === 'partial');
     if (readySources.length === 0) {
-      setError('Upload at least one source file in the Sources tab before chatting.');
+      setError('Upload at least one ready source file in the Sources tab before chatting.');
+      setMobileTab('sources');
+      return;
+    }
+
+    const sel = buildSelectionPayload();
+    if (sel.selectedUnits === 0) {
+      setError('Select at least one source or part in the Sources tab before chatting.');
       setMobileTab('sources');
       return;
     }
@@ -325,6 +471,9 @@ export default function BooklyLmWorkspace({
           message: trimmed,
           model: selectedModel,
           thinking_level: thinkingLevel,
+          selection_active: sel.selection_active,
+          selected_source_ids: sel.selected_source_ids,
+          selected_part_ids: sel.selected_part_ids,
         },
         {
           signal: controller.signal,
@@ -406,7 +555,8 @@ export default function BooklyLmWorkspace({
   }
 
   const activeModelObj = models.find((m) => m.model_id === selectedModel) || models[0] || null;
-  const readyCount = sources.filter((s) => s.status === 'ready').length;
+  const readyCount = sources.filter((s) => s.status === 'ready' || s.status === 'partial').length;
+  const selectionInfo = buildSelectionPayload();
 
   // =========================================================================
   // VIEW 1: BOOKLY LM HOME SCREEN (NOTEBOOKS LIST)
@@ -641,7 +791,7 @@ export default function BooklyLmWorkspace({
                     ref={createSourceInputRef}
                     type="file"
                     multiple
-                    accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md"
+                    accept={ACCEPTED_SOURCE_FILES}
                     onChange={(e) => {
                       const picked = e.target.files;
                       if (picked?.length && createdNb) {
@@ -669,7 +819,7 @@ export default function BooklyLmWorkspace({
                       <>
                         <Upload className="w-6 h-6" />
                         <span className="text-sm font-semibold">Select Book PDF, Syllabus, or Notes</span>
-                        <span className="text-[11px] text-slate-500">PDF, DOCX, Images, TXT, MD · up to 100 MB each</span>
+                        <span className="text-[11px] text-slate-500 text-center">PDF (auto-split if &gt;10 MB), PPTX, DOCX, XLSX, CSV, TXT, MD, Images · up to 100 MB</span>
                       </>
                     )}
                   </button>
@@ -717,15 +867,24 @@ export default function BooklyLmWorkspace({
   const SourcesPanel = (
     <div className="flex flex-col h-full bg-slate-50/70 dark:bg-slate-900/50">
       <div className="shrink-0 p-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Layers className="w-4 h-4 text-emerald-500" />
-          <span className="font-bold text-sm">Sources ({sources.length})</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <Layers className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span className="font-bold text-sm truncate">Sources ({sources.length})</span>
+          {selectionInfo.totalUnits > 0 && (
+            <button
+              type="button"
+              onClick={toggleSelectAllSources}
+              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
+            >
+              {selectionInfo.selectedUnits === selectionInfo.totalUnits ? 'Unselect all' : 'Select all'}
+            </button>
+          )}
         </div>
         <input
           ref={sourceInputRef}
           type="file"
           multiple
-          accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.md"
+          accept={ACCEPTED_SOURCE_FILES}
           onChange={(e) => {
             const picked = e.target.files;
             if (picked?.length && activeNotebook) {
@@ -747,6 +906,15 @@ export default function BooklyLmWorkspace({
           <span>Add</span>
         </button>
       </div>
+
+      {error && (
+        <div className="shrink-0 mx-3 mt-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 flex items-start justify-between gap-2">
+          <span className="break-words">{error}</span>
+          <button type="button" onClick={() => setError('')} className="p-0.5 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {uploadingSource && (
         <div className="shrink-0 mx-3 mt-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
@@ -771,46 +939,167 @@ export default function BooklyLmWorkspace({
             </button>
           </div>
         ) : (
-          sources.map((src) => (
-            <div
-              key={src.id}
-              className="rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 flex items-start justify-between gap-2"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                {src.mime_type?.startsWith('image/') ? (
-                  <ImageIcon className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                ) : (
-                  <FileText className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                    {src.file_name}
-                  </div>
-                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500">
-                    <span>{formatBytes(src.size_bytes)}</span>
-                    <span>·</span>
-                    {src.status === 'ready' ? (
-                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Ready</span>
-                    ) : src.status === 'error' ? (
-                      <span className="text-rose-500 font-semibold inline-flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" /> Failed
-                      </span>
+          sources.map((src) => {
+            const parts = Array.isArray(src.parts) ? src.parts : [];
+            const hasParts = parts.length > 1;
+            const isExpanded = Boolean(expandedSources[src.id]);
+            const selState = getSourceSelectionState(src);
+            const canSelect = src.status === 'ready' || src.status === 'partial';
+
+            return (
+              <div
+                key={src.id}
+                className="rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 overflow-hidden"
+              >
+                <div className="p-3 flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <input
+                      type="checkbox"
+                      disabled={!canSelect}
+                      checked={selState === 'all'}
+                      ref={(el) => {
+                        if (el) el.indeterminate = selState === 'some';
+                      }}
+                      onChange={() => toggleSourceSelection(src)}
+                      aria-label={`Select ${src.file_name}`}
+                      className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-indigo-600 disabled:opacity-40 cursor-pointer shrink-0"
+                    />
+                    {src.mime_type?.startsWith('image/') ? (
+                      <ImageIcon className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
                     ) : (
-                      <span className="text-indigo-500 font-semibold">Indexing...</span>
+                      <FileText className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                     )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {src.file_name}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 text-[11px] text-slate-500">
+                        <span>{formatBytes(src.size_bytes)}</span>
+                        <span>·</span>
+                        {src.status === 'ready' ? (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Ready</span>
+                        ) : src.status === 'partial' ? (
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                            Partial ({parts.filter((p) => p.status === 'ready').length}/{parts.length})
+                          </span>
+                        ) : src.status === 'error' ? (
+                          <span className="text-rose-500 font-semibold inline-flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3" /> Failed
+                          </span>
+                        ) : (
+                          <span className="text-indigo-500 font-semibold">Indexing...</span>
+                        )}
+                        {hasParts && (
+                          <>
+                            <span>·</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedSources((prev) => ({ ...prev, [src.id]: !prev[src.id] }))
+                              }
+                              className="inline-flex items-center gap-0.5 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              )}
+                              <span>{parts.length} parts</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {src.error_message && (
+                        <p className="mt-1.5 text-[11px] leading-snug text-rose-600 dark:text-rose-400 break-words">
+                          {src.error_message}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {hasParts && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedSources((prev) => ({ ...prev, [src.id]: !prev[src.id] }))
+                        }
+                        aria-label={isExpanded ? 'Collapse parts' : 'Expand parts'}
+                        className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSource(src.id)}
+                      aria-label="Remove source"
+                      className="p-1 text-slate-400 hover:text-rose-500"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
+
+                {hasParts && isExpanded && (
+                  <div className="border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-900/50 divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {parts.map((part) => {
+                      const partReady = part.status === 'ready';
+                      return (
+                        <div key={part.id} className="px-3 py-2 pl-7 flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 min-w-0 flex-1">
+                            <input
+                              type="checkbox"
+                              disabled={!partReady}
+                              checked={partReady && isPartSelected(part.id)}
+                              onChange={() => togglePartSelection(part.id)}
+                              aria-label={`Select ${part.part_label}`}
+                              className="mt-0.5 rounded border-slate-300 dark:border-slate-700 text-indigo-600 disabled:opacity-40 cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
+                                <span>{part.part_label}</span>
+                                {part.page_range && (
+                                  <span className="text-slate-400 font-normal">({part.page_range})</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-0.5">
+                                <span>{formatBytes(part.size_bytes)}</span>
+                                <span>·</span>
+                                {partReady ? (
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Ready</span>
+                                ) : part.status === 'error' ? (
+                                  <span className="text-rose-500 font-semibold">Failed</span>
+                                ) : (
+                                  <span className="text-indigo-500 font-semibold">Indexing...</span>
+                                )}
+                              </div>
+                              {part.error_message && (
+                                <p className="mt-1 text-[10px] leading-snug text-rose-600 dark:text-rose-400 break-words">
+                                  {part.error_message}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSourcePart(src.id, part.id)}
+                            aria-label={`Remove ${part.part_label}`}
+                            className="p-1 text-slate-400 hover:text-rose-500 shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => handleDeleteSource(src.id)}
-                aria-label="Remove source"
-                className="p-1 text-slate-400 hover:text-rose-500 shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>
@@ -1191,6 +1480,22 @@ export default function BooklyLmWorkspace({
 
           {/* Bottom Composer */}
           <footer className="shrink-0 px-3 sm:px-6 pb-3 pt-1.5 bg-white dark:bg-slate-950">
+            {selectionInfo.totalUnits > 0 && (
+              <div className="max-w-3xl mx-auto mb-1.5 flex items-center justify-between px-1 text-[11px] text-slate-500">
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('sources')}
+                  className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
+                >
+                  <Layers className="w-3 h-3 text-emerald-500" />
+                  <span>
+                    {selectionInfo.selection_active
+                      ? `Using ${selectionInfo.selectedUnits} of ${selectionInfo.totalUnits} selected sources/parts`
+                      : `Using all ${selectionInfo.totalUnits} ready source${selectionInfo.totalUnits === 1 ? '' : 's/parts'}`}
+                  </span>
+                </button>
+              </div>
+            )}
             <form
               onSubmit={handleSend}
               className="max-w-3xl mx-auto rounded-3xl bg-slate-100 dark:bg-[#1e1f20] border border-slate-200/80 dark:border-white/10 px-3.5 py-2 focus-within:border-indigo-500 dark:focus-within:border-indigo-400 transition shadow-sm"

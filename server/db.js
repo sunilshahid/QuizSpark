@@ -486,6 +486,22 @@ async function initDb() {
         file_name VARCHAR(255) NOT NULL,
         mime_type VARCHAR(120) NOT NULL DEFAULT 'application/pdf',
         size_bytes INTEGER NOT NULL DEFAULT 0,
+        part_count INTEGER NOT NULL DEFAULT 1,
+        gemini_document_name VARCHAR(255) NOT NULL DEFAULT '',
+        status VARCHAR(30) NOT NULL DEFAULT 'ready',
+        error_message TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE bookly_sources ADD COLUMN IF NOT EXISTS part_count INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE IF NOT EXISTS bookly_source_parts (
+        id SERIAL PRIMARY KEY,
+        source_id INTEGER NOT NULL REFERENCES bookly_sources(id) ON DELETE CASCADE,
+        part_index INTEGER NOT NULL DEFAULT 1,
+        part_label VARCHAR(160) NOT NULL DEFAULT '',
+        page_range VARCHAR(60) NOT NULL DEFAULT '',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
         gemini_document_name VARCHAR(255) NOT NULL DEFAULT '',
         status VARCHAR(30) NOT NULL DEFAULT 'ready',
         error_message TEXT NOT NULL DEFAULT '',
@@ -508,6 +524,7 @@ async function initDb() {
 
       CREATE INDEX IF NOT EXISTS idx_bookly_notebooks_admin ON bookly_notebooks (admin_id, updated_at DESC);
       CREATE INDEX IF NOT EXISTS idx_bookly_sources_notebook ON bookly_sources (notebook_id, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_bookly_source_parts_source ON bookly_source_parts (source_id, part_index ASC);
       CREATE INDEX IF NOT EXISTS idx_bookly_messages_notebook ON bookly_messages (notebook_id, id ASC);
 
       CREATE TABLE IF NOT EXISTS ai_models (
