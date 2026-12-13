@@ -147,7 +147,7 @@ async function buildLearnerProgressContext(learner) {
       [learner.id]
     ),
     pool.query(
-      `SELECT mode, total_questions, correct_count, score_percent, created_at
+      `SELECT mode, total_questions, correct_count, COALESCE(ROUND(100.0 * correct_count / NULLIF(total_questions, 0))::int, 0) AS score_percent, created_at
        FROM test_sessions
        WHERE learner_id = $1 AND completed_at IS NOT NULL
        ORDER BY completed_at DESC

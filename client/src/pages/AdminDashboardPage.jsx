@@ -378,6 +378,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
           {activeTab === 'bank' && canManageBank && <QuestionBankSection meta={meta} onChanged={refreshMeta} />}
           {activeTab === 'analytics' && canViewData && <AnalyticsSection />}
           {activeTab === 'requests' && canViewData && <RequestsSection />}
+          {activeTab === 'sparkly' && canViewData && <SparklyPortalSection />}
           {activeTab === 'team' && canCreateAdmin && <TeamSection currentAdminId={admin.id} isSuperAdmin={Boolean(admin.is_super_admin)} />}
         </div>
       </div>
