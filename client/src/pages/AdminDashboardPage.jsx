@@ -6,6 +6,7 @@ import {
   ArrowRight,
   BarChart3,
   Bell,
+  BookOpen,
   Bot,
   Check,
   CheckCircle2,
@@ -41,6 +42,7 @@ import {
 } from 'lucide-react';
 import { api, getAdminToken, setAdminToken } from '../api';
 import AiWorkspace from '../components/AiWorkspace';
+import BooklyLmWorkspace from '../components/BooklyLmWorkspace';
 
 export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const navigate = useNavigate();
@@ -77,9 +79,9 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
           (me.can_create_tests || me.can_view_test_results) ? 'tests' :
           me.can_view_data ? 'analytics' :
           me.can_create_admin ? 'team' :
-          (me.can_use_ai ? 'ai' : 'manual');
+          (me.can_use_ai ? 'ai' : me.can_use_bookly_lm ? 'bookly_lm' : 'manual');
         setActiveTab(firstTab);
-        if (firstTab !== 'ai') setLastNonAiTab(firstTab);
+        if (firstTab !== 'ai' && firstTab !== 'bookly_lm') setLastNonAiTab(firstTab);
       })
       .catch(() => {
         setAdminToken('');
@@ -116,6 +118,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   if (!admin) return null;
 
   const canUseAi = admin.is_super_admin || admin.can_use_ai;
+  const canUseBooklyLm = admin.is_super_admin || admin.can_use_bookly_lm;
   const canUpload = admin.is_super_admin || admin.can_upload;
   const canManageBank = admin.is_super_admin || admin.can_manage_bank;
   const canCreateTests = admin.is_super_admin || admin.can_create_tests;
@@ -125,6 +128,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
 
   const tabs = [
     canUseAi && { id: 'ai', label: 'AI Assistant', icon: Sparkles },
+    canUseBooklyLm && { id: 'bookly_lm', label: 'Bookly LM', icon: BookOpen },
     canUpload && { id: 'manual', label: 'Create MCQs', icon: PlusCircle },
     canUpload && { id: 'bulk', label: 'Bulk Import', icon: Upload },
     (canUpload || canManageBank) && { id: 'drafts', label: 'Drafts', icon: Save },
@@ -140,7 +144,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const CurrentIcon = currentTabObj?.icon || Shield;
 
   function selectTab(id) {
-    if (id !== 'ai') setLastNonAiTab(id);
+    if (id !== 'ai' && id !== 'bookly_lm') setLastNonAiTab(id);
     setActiveTab(id);
     setMenuOpen(false);
   }
@@ -154,7 +158,20 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
         onToggleDarkMode={onToggleDark}
         canManageBank={canManageBank}
         onSavedMcqs={refreshMeta}
-        onExit={() => setActiveTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai')?.id || 'manual')}
+        onExit={() => setActiveTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai' && t.id !== 'bookly_lm')?.id || 'manual')}
+      />
+    );
+  }
+
+  // Full-screen Bookly LM Workspace (NotebookLM-style source RAG + continuous chat + inline MCQ pipeline)
+  if (activeTab === 'bookly_lm' && canUseBooklyLm) {
+    return (
+      <BooklyLmWorkspace
+        darkMode={darkMode}
+        onToggleDarkMode={onToggleDark}
+        canManageBank={canManageBank}
+        onSavedMcqs={refreshMeta}
+        onExit={() => setActiveTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai' && t.id !== 'bookly_lm')?.id || 'manual')}
       />
     );
   }
@@ -2676,6 +2693,7 @@ function TeamSection({ currentAdminId }) {
     can_view_data: true,
     can_create_admin: false,
     can_use_ai: false,
+    can_use_bookly_lm: false,
   });
   const [msg, setMsg] = useState('');
 
@@ -2712,6 +2730,7 @@ function TeamSection({ currentAdminId }) {
       can_view_data: field === 'can_view_data' ? !a.can_view_data : a.can_view_data,
       can_create_admin: field === 'can_create_admin' ? !a.can_create_admin : a.can_create_admin,
       can_use_ai: field === 'can_use_ai' ? !a.can_use_ai : Boolean(a.can_use_ai),
+      can_use_bookly_lm: field === 'can_use_bookly_lm' ? !a.can_use_bookly_lm : Boolean(a.can_use_bookly_lm),
     });
     load();
   }
@@ -2759,6 +2778,7 @@ function TeamSection({ currentAdminId }) {
             ['can_view_data', 'View Learner Data & Export CSV'],
             ['can_create_admin', 'Create & Manage New Admins'],
             ['can_use_ai', 'AI Assistant Access (Private Chats & Personas)'],
+            ['can_use_bookly_lm', 'Bookly LM Access (Notebooks & Source RAG)'],
           ].map(([key, label]) => (
             <label key={key} className="flex items-center gap-2.5 text-sm cursor-pointer">
               <input
@@ -2821,6 +2841,7 @@ function TeamSection({ currentAdminId }) {
                   ['can_view_data', 'Learner Data'],
                   ['can_create_admin', 'Admins'],
                   ['can_use_ai', 'AI Access'],
+                  ['can_use_bookly_lm', 'Bookly LM'],
                 ].map(([field, label]) => (
                   <button
                     key={field}

@@ -154,6 +154,79 @@ export const api = {
     const body = typeof payload === 'string' ? { ai_about_me: payload } : payload;
     return request('/auth/me/ai-profile', { method: 'PATCH', body });
   },
+  // Bookly LM (NotebookLM-style Book + Syllabus RAG & Continuous Chat)
+  getBooklyStatus: () => request('/bookly/status'),
+  getBooklyNotebooks: () => request('/bookly/notebooks'),
+  createBooklyNotebook: (payload) => request('/bookly/notebooks', { method: 'POST', body: payload }),
+  getBooklyNotebook: (id) => request(`/bookly/notebooks/${id}`),
+  updateBooklyNotebook: (id, payload) => request(`/bookly/notebooks/${id}`, { method: 'PATCH', body: payload }),
+  deleteBooklyNotebook: (id) => request(`/bookly/notebooks/${id}`, { method: 'DELETE' }),
+  clearBooklyChat: (id) => request(`/bookly/notebooks/${id}/messages`, { method: 'DELETE' }),
+  uploadBooklySource: (notebookId, file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request(`/bookly/notebooks/${notebookId}/sources`, { method: 'POST', body: fd });
+  },
+  deleteBooklySource: (notebookId, sourceId) =>
+    request(`/bookly/notebooks/${notebookId}/sources/${sourceId}`, { method: 'DELETE' }),
+  booklyChatStream: async (notebookId, payload, { signal, onEvent } = {}) => {
+    const headers = { 'Content-Type': 'application/json' };
+    const learnerToken = getLearnerToken();
+    if (learnerToken) headers['x-learner-token'] = learnerToken;
+    const adminToken = getAdminToken();
+    if (adminToken) headers.Authorization = `Bearer ${adminToken}`;
+
+    const res = await fetch(`${API_BASE}/bookly/notebooks/${notebookId}/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Request failed (${res.status})`);
+    }
+    if (!res.body) throw new Error('Streaming not supported by browser.');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const dispatchChunk = (rawBlock) => {
+      const line = rawBlock.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) return;
+      const ev = JSON.parse(jsonStr);
+      if (ev.type === 'error') throw new Error(ev.error || 'Bookly LM stream error.');
+      onEvent?.(ev);
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        try {
+          dispatchChunk(part);
+        } catch (parseErr) {
+          if (parseErr?.message && !String(parseErr.message).includes('JSON')) throw parseErr;
+        }
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      try {
+        dispatchChunk(buffer);
+      } catch (parseErr) {
+        if (parseErr?.message && !String(parseErr.message).includes('JSON')) throw parseErr;
+      }
+    }
+  },
+
   sendAiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
   aiChat: (formData, signal) => request('/ai/chat', { method: 'POST', body: formData, signal }),
   aiChatStream: async (formData, { signal, onEvent } = {}) => {

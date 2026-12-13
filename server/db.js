@@ -401,8 +401,10 @@ async function initDb() {
       );
 
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_use_ai BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE admins ADD COLUMN IF NOT EXISTS can_use_bookly_lm BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE admins ADD COLUMN IF NOT EXISTS ai_about_me TEXT NOT NULL DEFAULT '';
       UPDATE admins SET can_use_ai = TRUE WHERE is_super_admin = TRUE AND can_use_ai = FALSE;
+      UPDATE admins SET can_use_bookly_lm = TRUE WHERE is_super_admin = TRUE AND can_use_bookly_lm = FALSE;
 
       CREATE TABLE IF NOT EXISTS ai_personas (
         id SERIAL PRIMARY KEY,
@@ -466,6 +468,47 @@ async function initDb() {
       CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_chat ON ai_chat_messages (chat_id, id ASC);
       CREATE INDEX IF NOT EXISTS idx_ai_memories_admin ON ai_memories (admin_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_ai_chat_attachments_chat ON ai_chat_attachments (chat_id);
+
+      CREATE TABLE IF NOT EXISTS bookly_notebooks (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
+        name VARCHAR(200) NOT NULL,
+        default_book VARCHAR(200) NOT NULL DEFAULT '',
+        store_name VARCHAR(255) NOT NULL DEFAULT '',
+        model_id VARCHAR(120) NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS bookly_sources (
+        id SERIAL PRIMARY KEY,
+        notebook_id INTEGER NOT NULL REFERENCES bookly_notebooks(id) ON DELETE CASCADE,
+        file_name VARCHAR(255) NOT NULL,
+        mime_type VARCHAR(120) NOT NULL DEFAULT 'application/pdf',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        gemini_document_name VARCHAR(255) NOT NULL DEFAULT '',
+        status VARCHAR(30) NOT NULL DEFAULT 'ready',
+        error_message TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS bookly_messages (
+        id SERIAL PRIMARY KEY,
+        notebook_id INTEGER NOT NULL REFERENCES bookly_notebooks(id) ON DELETE CASCADE,
+        role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'model')),
+        content TEXT NOT NULL DEFAULT '',
+        model_id VARCHAR(120) NOT NULL DEFAULT '',
+        citations JSONB NOT NULL DEFAULT '[]'::jsonb,
+        mcqs JSONB,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_bookly_notebooks_admin ON bookly_notebooks (admin_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_bookly_sources_notebook ON bookly_sources (notebook_id, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_bookly_messages_notebook ON bookly_messages (notebook_id, id ASC);
 
       CREATE TABLE IF NOT EXISTS ai_models (
         id SERIAL PRIMARY KEY,

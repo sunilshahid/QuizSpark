@@ -1,0 +1,655 @@
+const express = require('express');
+const multer = require('multer');
+const { GoogleGenAI } = require('@google/genai');
+const { pool } = require('../db');
+const { requireAdmin, requirePermission } = require('../middleware/auth');
+const { normalizeTags, validateMcqItem } = require('../utils/regexParser');
+
+const router = express.Router();
+
+const ALLOWED_SOURCE_MIMES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'text/plain',
+  'text/markdown',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
+const uploadSource = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 100 * 1024 * 1024, files: 1 }, // 100 MB per file (Gemini File Search cap)
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_SOURCE_MIMES.has(file.mimetype)) {
+      cb(null, true);
+    } else {
+      const err = new Error('Unsupported source type. Upload PDF, DOCX, PNG, JPG, WEBP, TXT, or MD files.');
+      err.statusCode = 400;
+      cb(err);
+    }
+  },
+});
+
+// Strict Bookly LM access gate: Super Admin always allowed; other admins require can_use_bookly_lm = TRUE
+router.use(requireAdmin);
+router.use(requirePermission('can_use_bookly_lm'));
+
+function isAiConfigured() {
+  return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+}
+
+function getAiClient() {
+  return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY.trim() });
+}
+
+async function listModels() {
+  const result = await pool.query(
+    `SELECT id, model_id, display_name, is_default, created_at
+     FROM ai_models
+     ORDER BY is_default DESC, id ASC`
+  );
+  return result.rows;
+}
+
+async function createGeminiFileSearchStore(ai, displayName) {
+  try {
+    const store = await ai.fileSearchStores.create({
+      config: {
+        displayName: String(displayName || 'Bookly Notebook').slice(0, 120),
+        embeddingModel: 'models/gemini-embedding-2',
+      },
+    });
+    return store.name;
+  } catch (err) {
+    // Fallback to default embedding model if multimodal embeddingModel param is not supported
+    const msg = String(err?.message || '').toLowerCase();
+    if (msg.includes('embedding') || msg.includes('invalid') || msg.includes('unknown')) {
+      const store = await ai.fileSearchStores.create({
+        config: {
+          displayName: String(displayName || 'Bookly Notebook').slice(0, 120),
+        },
+      });
+      return store.name;
+    }
+    throw err;
+  }
+}
+
+function extractQuizsparkMcqsBlock(rawText, defaultBook = '') {
+  const regex = /```quizspark_mcqs\s*([\s\S]*?)```/i;
+  const match = rawText.match(regex);
+  if (!match) {
+    return { cleanText: rawText.trim(), mcqs: null };
+  }
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(match[1].trim());
+  } catch {
+    return { cleanText: rawText.trim(), mcqs: null };
+  }
+
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { cleanText: rawText.trim(), mcqs: null };
+  }
+
+  const mcqs = parsed.map((row, idx) => {
+    const ans = String(row.correct_option || '').trim().toUpperCase();
+    const item = {
+      temp_id: `bookly_mcq_${Date.now()}_${idx}`,
+      book: String(row.book || defaultBook || '').trim(),
+      unit: String(row.unit || '').trim(),
+      chapter: '',
+      unit_topic: String(row.unit_topic || '').trim(),
+      question_text: String(row.question_text || '').trim(),
+      option_a: String(row.option_a || '').trim(),
+      option_b: String(row.option_b || '').trim(),
+      option_c: String(row.option_c || '').trim(),
+      option_d: String(row.option_d || '').trim(),
+      correct_option: ['A', 'B', 'C', 'D'].includes(ans) ? ans : '',
+      explanation: String(row.explanation || '').trim(),
+      tags: normalizeTags(row.tags, ['Book Question']),
+    };
+    item.warnings = validateMcqItem(item);
+    return item;
+  });
+
+  const stripped = rawText.replace(regex, '').trim();
+  const cleanText =
+    stripped ||
+    `Generated **${mcqs.length} MCQ${mcqs.length === 1 ? '' : 's'}** from your notebook sources — ready to review, save to Drafts, or publish.`;
+
+  return { cleanText, mcqs };
+}
+
+function extractCitationsFromChunk(chunk) {
+  const titles = new Set();
+  const grounding = chunk?.candidates?.[0]?.groundingMetadata;
+  const chunks = grounding?.groundingChunks || [];
+  for (const gc of chunks) {
+    const title = gc?.retrievedContext?.title || gc?.web?.title;
+    if (title) titles.add(String(title).trim());
+  }
+  return [...titles];
+}
+
+// GET /api/bookly/status
+router.get('/status', async (_req, res, next) => {
+  try {
+    const models = await listModels();
+    res.json({
+      configured: isAiConfigured(),
+      models,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/bookly/notebooks
+router.get('/notebooks', async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT n.id, n.name, n.default_book, n.store_name, n.model_id, n.created_at, n.updated_at,
+              (SELECT COUNT(*)::int FROM bookly_sources s WHERE s.notebook_id = n.id) AS source_count,
+              (SELECT COUNT(*)::int FROM bookly_sources s WHERE s.notebook_id = n.id AND s.status = 'ready') AS ready_source_count,
+              (SELECT COUNT(*)::int FROM bookly_messages m WHERE m.notebook_id = n.id) AS message_count
+       FROM bookly_notebooks n
+       WHERE n.admin_id = $1
+       ORDER BY n.updated_at DESC
+       LIMIT 100`,
+      [req.admin.id]
+    );
+    res.json({ notebooks: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/bookly/notebooks
+router.post('/notebooks', async (req, res, next) => {
+  try {
+    if (!isAiConfigured()) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    }
+    const name = String(req.body?.name || '').trim().slice(0, 200);
+    const defaultBook = String(req.body?.default_book || '').trim().slice(0, 200);
+    const requestedModel = String(req.body?.model_id || '').trim().slice(0, 120);
+    if (!name) return res.status(400).json({ error: 'Notebook name is required.' });
+
+    const ai = getAiClient();
+    const storeName = await createGeminiFileSearchStore(ai, `QuizSpark - ${name}`);
+
+    const models = await listModels();
+    const modelId =
+      requestedModel ||
+      models.find((m) => m.is_default)?.model_id ||
+      models[0]?.model_id ||
+      'gemini-4-hydrogen';
+
+    const { rows } = await pool.query(
+      `INSERT INTO bookly_notebooks (admin_id, name, default_book, store_name, model_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, name, default_book, store_name, model_id, created_at, updated_at`,
+      [req.admin.id, name, defaultBook || name, storeName, modelId]
+    );
+
+    res.status(201).json({
+      notebook: {
+        ...rows[0],
+        source_count: 0,
+        ready_source_count: 0,
+        message_count: 0,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/bookly/notebooks/:id
+router.get('/notebooks/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const nbRes = await pool.query(
+      `SELECT id, name, default_book, store_name, model_id, created_at, updated_at
+       FROM bookly_notebooks
+       WHERE id = $1 AND admin_id = $2`,
+      [id, req.admin.id]
+    );
+    if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    const [srcRes, msgRes] = await Promise.all([
+      pool.query(
+        `SELECT id, file_name, mime_type, size_bytes, gemini_document_name, status, error_message, created_at
+         FROM bookly_sources
+         WHERE notebook_id = $1
+         ORDER BY id ASC`,
+        [id]
+      ),
+      pool.query(
+        `SELECT id, role, content, model_id, citations, mcqs, input_tokens, output_tokens, total_tokens, created_at
+         FROM bookly_messages
+         WHERE notebook_id = $1
+         ORDER BY id ASC`,
+        [id]
+      ),
+    ]);
+
+    res.json({
+      notebook: nbRes.rows[0],
+      sources: srcRes.rows,
+      messages: msgRes.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/bookly/notebooks/:id
+router.patch('/notebooks/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await pool.query(
+      'SELECT id, name, default_book, model_id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
+      [id, req.admin.id]
+    );
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    const cur = existing.rows[0];
+    const name = req.body?.name !== undefined ? String(req.body.name || '').trim().slice(0, 200) || cur.name : cur.name;
+    const defaultBook =
+      req.body?.default_book !== undefined ? String(req.body.default_book || '').trim().slice(0, 200) : cur.default_book;
+    const modelId = req.body?.model_id !== undefined ? String(req.body.model_id || '').trim().slice(0, 120) : cur.model_id;
+
+    const { rows } = await pool.query(
+      `UPDATE bookly_notebooks SET name = $1, default_book = $2, model_id = $3, updated_at = NOW()
+       WHERE id = $4 AND admin_id = $5
+       RETURNING id, name, default_book, store_name, model_id, created_at, updated_at`,
+      [name, defaultBook, modelId, id, req.admin.id]
+    );
+    res.json({ notebook: rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/bookly/notebooks/:id
+router.delete('/notebooks/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await pool.query(
+      'SELECT id, store_name FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
+      [id, req.admin.id]
+    );
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    const storeName = existing.rows[0].store_name;
+    if (storeName && isAiConfigured()) {
+      try {
+        const ai = getAiClient();
+        await ai.fileSearchStores.delete({ name: storeName, config: { force: true } });
+      } catch {
+        // Ignore remote cleanup errors so local delete still succeeds
+      }
+    }
+
+    await pool.query('DELETE FROM bookly_notebooks WHERE id = $1 AND admin_id = $2', [id, req.admin.id]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/bookly/notebooks/:id/messages — Clear continuous chat while keeping sources
+router.delete('/notebooks/:id/messages', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = await pool.query(
+      'SELECT id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
+      [id, req.admin.id]
+    );
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    await pool.query('DELETE FROM bookly_messages WHERE notebook_id = $1', [id]);
+    await pool.query('UPDATE bookly_notebooks SET updated_at = NOW() WHERE id = $1', [id]);
+    res.json({ cleared: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/bookly/notebooks/:id/sources — Upload & index a single source into Gemini File Search Store
+router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, res, next) => {
+  try {
+    if (!isAiConfigured()) {
+      return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+    }
+    const notebookId = Number(req.params.id);
+    const nbRes = await pool.query(
+      'SELECT id, name, store_name FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
+      [notebookId, req.admin.id]
+    );
+    if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: 'Please select a file to upload.' });
+
+    const ai = getAiClient();
+    let storeName = nbRes.rows[0].store_name;
+    if (!storeName) {
+      storeName = await createGeminiFileSearchStore(ai, `QuizSpark - ${nbRes.rows[0].name}`);
+      await pool.query('UPDATE bookly_notebooks SET store_name = $1 WHERE id = $2', [storeName, notebookId]);
+    }
+
+    const insRes = await pool.query(
+      `INSERT INTO bookly_sources (notebook_id, file_name, mime_type, size_bytes, status)
+       VALUES ($1, $2, $3, $4, 'indexing')
+       RETURNING id`,
+      [notebookId, file.originalname, file.mimetype, file.size || file.buffer.length]
+    );
+    const sourceId = insRes.rows[0].id;
+
+    try {
+      const blob = new Blob([file.buffer], { type: file.mimetype });
+      let operation = await ai.fileSearchStores.uploadToFileSearchStore({
+        file: blob,
+        fileSearchStoreName: storeName,
+        config: {
+          displayName: file.originalname,
+          mimeType: file.mimetype,
+        },
+      });
+
+      // Poll indexing operation (up to 3 minutes for large scanned textbooks)
+      const startedAt = Date.now();
+      while (operation && !operation.done) {
+        if (Date.now() - startedAt > 180000) {
+          throw new Error('Indexing timed out. Try a smaller PDF or split large books into units.');
+        }
+        await new Promise((r) => setTimeout(r, 2500));
+        operation = await ai.operations.get({ operation });
+      }
+
+      if (operation?.error) {
+        throw new Error(operation.error.message || 'Gemini failed to index this source.');
+      }
+
+      const docName = String(operation?.response?.documentName || operation?.metadata?.documentName || '').slice(0, 255);
+      const updated = await pool.query(
+        `UPDATE bookly_sources
+         SET status = 'ready', gemini_document_name = $1, error_message = ''
+         WHERE id = $2
+         RETURNING id, file_name, mime_type, size_bytes, gemini_document_name, status, error_message, created_at`,
+        [docName, sourceId]
+      );
+      await pool.query('UPDATE bookly_notebooks SET updated_at = NOW() WHERE id = $1', [notebookId]);
+
+      res.status(201).json({ source: updated.rows[0] });
+    } catch (indexErr) {
+      await pool.query(
+        `UPDATE bookly_sources SET status = 'error', error_message = $1 WHERE id = $2`,
+        [String(indexErr?.message || 'Indexing failed').slice(0, 500), sourceId]
+      );
+      return res.status(500).json({ error: indexErr?.message || 'Failed to index source in Gemini File Search.' });
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/bookly/notebooks/:id/sources/:sourceId
+router.delete('/notebooks/:id/sources/:sourceId', async (req, res, next) => {
+  try {
+    const notebookId = Number(req.params.id);
+    const sourceId = Number(req.params.sourceId);
+
+    const nbRes = await pool.query(
+      'SELECT id FROM bookly_notebooks WHERE id = $1 AND admin_id = $2',
+      [notebookId, req.admin.id]
+    );
+    if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    const srcRes = await pool.query(
+      'SELECT id, gemini_document_name FROM bookly_sources WHERE id = $1 AND notebook_id = $2',
+      [sourceId, notebookId]
+    );
+    if (srcRes.rows.length === 0) return res.status(404).json({ error: 'Source not found.' });
+
+    const docName = srcRes.rows[0].gemini_document_name;
+    if (docName && isAiConfigured()) {
+      try {
+        const ai = getAiClient();
+        await ai.fileSearchStores.documents.delete({ name: docName, config: { force: true } });
+      } catch {
+        // Ignore remote document cleanup error
+      }
+    }
+
+    await pool.query('DELETE FROM bookly_sources WHERE id = $1 AND notebook_id = $2', [sourceId, notebookId]);
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/bookly/notebooks/:id/chat/stream — Continuous Grounded Chat + Inline MCQ Generation Pipeline
+router.post('/notebooks/:id/chat/stream', async (req, res) => {
+  if (!isAiConfigured()) {
+    return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+  }
+
+  const notebookId = Number(req.params.id);
+  const message = String(req.body?.message || '').trim();
+  if (!message) return res.status(400).json({ error: 'Enter a message.' });
+
+  let aborted = false;
+  res.on('close', () => {
+    if (!res.writableEnded) aborted = true;
+  });
+
+  const sendEvent = (payload) => {
+    if (!aborted && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  try {
+    const nbRes = await pool.query(
+      `SELECT id, name, default_book, store_name, model_id
+       FROM bookly_notebooks
+       WHERE id = $1 AND admin_id = $2`,
+      [notebookId, req.admin.id]
+    );
+    if (nbRes.rows.length === 0) return res.status(404).json({ error: 'Notebook not found.' });
+
+    const notebook = nbRes.rows[0];
+    const srcRes = await pool.query(
+      `SELECT file_name FROM bookly_sources WHERE notebook_id = $1 AND status = 'ready' ORDER BY id ASC`,
+      [notebookId]
+    );
+    if (srcRes.rows.length === 0 || !notebook.store_name) {
+      return res.status(400).json({ error: 'Upload at least one source file to this notebook before chatting.' });
+    }
+
+    const models = await listModels();
+    const requestedModel = String(req.body?.model || '').trim();
+    const selectedModel =
+      requestedModel ||
+      notebook.model_id ||
+      models.find((m) => m.is_default)?.model_id ||
+      models[0]?.model_id ||
+      'gemini-4-hydrogen';
+
+    const rawThinking = String(req.body?.thinking_level || 'low').trim().toUpperCase();
+    const thinkingLevel = ['LOW', 'MEDIUM', 'HIGH'].includes(rawThinking) ? rawThinking : 'LOW';
+
+    // Load last 40 messages from this notebook's continuous chat
+    const prevMsgsRes = await pool.query(
+      `SELECT role, content
+       FROM bookly_messages
+       WHERE notebook_id = $1 AND TRIM(content) <> ''
+       ORDER BY id DESC
+       LIMIT 40`,
+      [notebookId]
+    );
+
+    const history = [];
+    for (const turn of prevMsgsRes.rows.reverse()) {
+      const last = history[history.length - 1];
+      if (last && last.role === turn.role) {
+        last.parts[0].text += `\n\n${turn.content}`;
+      } else {
+        history.push({ role: turn.role, parts: [{ text: turn.content }] });
+      }
+    }
+    if (history.length > 0 && history[history.length - 1].role === 'user') {
+      history.push({ role: 'model', parts: [{ text: '(Previous response was stopped.)' }] });
+    }
+
+    // Save user message immediately
+    await pool.query(
+      `INSERT INTO bookly_messages (notebook_id, role, content, model_id)
+       VALUES ($1, 'user', $2, $3)`,
+      [notebookId, message, selectedModel]
+    );
+
+    const sourceNames = srcRes.rows.map((r) => r.file_name).join(', ');
+    const defaultBookLabel = notebook.default_book || notebook.name;
+    const systemInstruction = `You are Bookly LM, a source-grounded study and MCQ assistant inside QuizSpark for the notebook "${notebook.name}".
+Available uploaded sources: ${sourceNames}.
+Always ground your answers, explanations, and MCQs strictly in the uploaded notebook sources using the File Search tool. Cite the source file names naturally when relevant. Use clean Markdown and LaTeX math ($...$ / $$...$$) when helpful.
+
+CRITICAL MCQ CREATION RULE:
+Whenever the user asks you to create, generate, make, or extract MCQs / multiple-choice questions / quiz questions:
+1. Write a brief 1-sentence intro (optional).
+2. Output a single fenced JSON block tagged EXACTLY \`\`\`quizspark_mcqs containing a JSON array of MCQ objects with this exact schema:
+\`\`\`quizspark_mcqs
+[
+  {
+    "book": "${defaultBookLabel}",
+    "unit": "Unit name from the syllabus/book",
+    "unit_topic": "Specific topic name",
+    "question_text": "Full question without leading numbering",
+    "option_a": "Option A text without A)",
+    "option_b": "Option B text without B)",
+    "option_c": "Option C text without C)",
+    "option_d": "Option D text without D)",
+    "correct_option": "A",
+    "explanation": "Concise 1-2 sentence explanation grounded in the book",
+    "tags": ["Book Question"]
+  }
+]
+\`\`\`
+3. Do NOT include a "chapter" field — use only "book", "unit", and "unit_topic".
+4. Do NOT duplicate the MCQs in plain text outside the \`\`\`quizspark_mcqs block.
+If the user is NOT asking for MCQs (e.g. asking for an explanation, summary, or syllabus breakdown), reply normally in clean Markdown without any \`\`\`quizspark_mcqs block.`;
+
+    // Begin SSE stream
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    sendEvent({ type: 'meta', notebook_id: notebookId, model: selectedModel });
+
+    const ai = getAiClient();
+    const contents = [...history, { role: 'user', parts: [{ text: message }] }];
+    const baseConfig = {
+      systemInstruction,
+      tools: [{ fileSearch: { fileSearchStoreNames: [notebook.store_name] } }],
+    };
+
+    let fullText = '';
+    let usageMeta = {};
+    const citationsSet = new Set();
+
+    const consumeStream = async (cfg) => {
+      const stream = await ai.models.generateContentStream({
+        model: selectedModel,
+        contents,
+        config: cfg,
+      });
+      for await (const chunk of stream) {
+        if (aborted) break;
+        const piece = chunk.text || '';
+        if (piece) {
+          fullText += piece;
+          sendEvent({ type: 'delta', text: piece });
+        }
+        if (chunk.usageMetadata) usageMeta = chunk.usageMetadata;
+        for (const c of extractCitationsFromChunk(chunk)) citationsSet.add(c);
+      }
+    };
+
+    try {
+      await consumeStream({
+        ...baseConfig,
+        thinkingConfig: { thinkingLevel },
+      });
+    } catch (thinkErr) {
+      const msg = String(thinkErr?.message || '').toLowerCase();
+      if (!fullText && (msg.includes('thinking') || msg.includes('invalid argument') || msg.includes('unknown field'))) {
+        await consumeStream(baseConfig);
+      } else {
+        throw thinkErr;
+      }
+    }
+
+    if (aborted) {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    const { cleanText, mcqs } = extractQuizsparkMcqsBlock(fullText, defaultBookLabel);
+    const finalReply = cleanText || '(No response text returned)';
+    const citations = [...citationsSet];
+    const inputTokens = Number(usageMeta.promptTokenCount || 0);
+    const outputTokens = Number(usageMeta.candidatesTokenCount || 0);
+    const totalTokens = Number(usageMeta.totalTokenCount || inputTokens + outputTokens);
+
+    await pool.query(
+      `INSERT INTO bookly_messages (notebook_id, role, content, model_id, citations, mcqs, input_tokens, output_tokens, total_tokens)
+       VALUES ($1, 'model', $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8)`,
+      [
+        notebookId,
+        finalReply,
+        selectedModel,
+        JSON.stringify(citations),
+        mcqs ? JSON.stringify(mcqs) : null,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+      ]
+    );
+    await pool.query('UPDATE bookly_notebooks SET model_id = $1, updated_at = NOW() WHERE id = $2', [
+      selectedModel,
+      notebookId,
+    ]);
+
+    sendEvent({
+      type: 'done',
+      notebook_id: notebookId,
+      model: selectedModel,
+      reply: finalReply,
+      citations,
+      mcqs,
+      usage: { input_tokens: inputTokens, output_tokens: outputTokens, total_tokens: totalTokens },
+    });
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) {
+      const status = err?.status || err?.statusCode || 500;
+      return res.status(status >= 400 && status < 600 ? status : 500).json({
+        error: err?.message || 'Bookly LM request failed.',
+      });
+    }
+    sendEvent({ type: 'error', error: err?.message || 'Bookly LM request failed.' });
+    if (!res.writableEnded) res.end();
+  }
+});
+
+module.exports = router;

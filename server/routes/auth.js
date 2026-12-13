@@ -6,7 +6,7 @@ const { signAdminToken, requireAdmin, requirePermission } = require('../middlewa
 const router = express.Router();
 
 const ADMIN_SELECT_COLS = `id, name, email, can_upload, can_manage_bank, can_create_tests,
-  can_view_test_results, can_view_data, can_create_admin, can_use_ai, ai_about_me, ai_memory_enabled, is_super_admin, created_at`;
+  can_view_test_results, can_view_data, can_create_admin, can_use_ai, can_use_bookly_lm, ai_about_me, ai_memory_enabled, is_super_admin, created_at`;
 
 // POST /api/auth/login
 router.post('/login', async (req, res, next) => {
@@ -72,6 +72,7 @@ router.post('/admins', requireAdmin, requirePermission('can_create_admin'), asyn
       can_view_data,
       can_create_admin,
       can_use_ai,
+      can_use_bookly_lm,
     } = req.body || {};
     if (!name || !email || !password || String(password).length < 6) {
       return res.status(400).json({ error: 'Name, email, and a password of at least 6 characters are required.' });
@@ -86,8 +87,8 @@ router.post('/admins', requireAdmin, requirePermission('can_create_admin'), asyn
     const hash = await bcrypt.hash(String(password), 10);
     const { rows } = await pool.query(
       `INSERT INTO admins
-        (name, email, password_hash, can_upload, can_manage_bank, can_create_tests, can_view_test_results, can_view_data, can_create_admin, can_use_ai, is_super_admin, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11)
+        (name, email, password_hash, can_upload, can_manage_bank, can_create_tests, can_view_test_results, can_view_data, can_create_admin, can_use_ai, can_use_bookly_lm, is_super_admin, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, FALSE, $12)
        RETURNING ${ADMIN_SELECT_COLS}`,
       [
         String(name).trim(),
@@ -100,6 +101,7 @@ router.post('/admins', requireAdmin, requirePermission('can_create_admin'), asyn
         Boolean(can_view_data),
         Boolean(can_create_admin),
         Boolean(can_use_ai),
+        Boolean(can_use_bookly_lm),
         req.admin.id,
       ]
     );
@@ -122,6 +124,7 @@ router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'),
       can_view_data,
       can_create_admin,
       can_use_ai,
+      can_use_bookly_lm,
     } = req.body || {};
 
     const target = await pool.query('SELECT id, is_super_admin FROM admins WHERE id = $1', [targetId]);
@@ -136,8 +139,8 @@ router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'),
       `UPDATE admins
        SET can_upload = $1, can_manage_bank = $2, can_create_tests = $3,
            can_view_test_results = $4, can_view_data = $5, can_create_admin = $6,
-           can_use_ai = $7
-       WHERE id = $8
+           can_use_ai = $7, can_use_bookly_lm = $8
+       WHERE id = $9
        RETURNING ${ADMIN_SELECT_COLS}`,
       [
         Boolean(can_upload),
@@ -147,6 +150,7 @@ router.patch('/admins/:id', requireAdmin, requirePermission('can_create_admin'),
         Boolean(can_view_data),
         Boolean(can_create_admin),
         Boolean(can_use_ai),
+        Boolean(can_use_bookly_lm),
         targetId,
       ]
     );

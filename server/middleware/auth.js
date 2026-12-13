@@ -22,7 +22,7 @@ async function requireAdmin(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const { rows } = await pool.query(
       `SELECT id, name, email, can_upload, can_manage_bank, can_create_tests,
-              can_view_test_results, can_view_data, can_create_admin, can_use_ai,
+              can_view_test_results, can_view_data, can_create_admin, can_use_ai, can_use_bookly_lm,
               ai_about_me, ai_memory_enabled, is_super_admin
        FROM admins WHERE id = $1`,
       [decoded.adminId]
