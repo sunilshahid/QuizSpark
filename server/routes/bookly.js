@@ -11,8 +11,8 @@ const { normalizeTags, validateMcqItem } = require('../utils/regexParser');
 
 const router = express.Router();
 
-const PDF_SPLIT_THRESHOLD_BYTES = 10 * 1024 * 1024; // Split PDFs larger than 10 MB
-const PDF_CHUNK_MAX_BYTES = Math.floor(9.5 * 1024 * 1024); // Target <= 9.5 MB per part
+const PDF_SPLIT_THRESHOLD_BYTES = 2 * 1024 * 1024; // Split PDFs larger than 2 MB
+const PDF_CHUNK_MAX_BYTES = Math.floor(1.9 * 1024 * 1024); // Target <= 1.9 MB per part
 
 const EXT_TO_MIME = {
   '.pdf': 'application/pdf',
@@ -246,11 +246,11 @@ async function uploadBufferToStoreWithRetry(ai, { buffer, mimeType, displayName,
         config: uploadConfig,
       });
 
-      // Poll indexing operation (up to 3 minutes per chunk)
+      // Poll indexing operation (up to 5 minutes per chunk)
       const startedAt = Date.now();
       while (operation && !operation.done) {
-        if (Date.now() - startedAt > 180000) {
-          throw new Error('Indexing timed out after 3 minutes.');
+        if (Date.now() - startedAt > 300000) {
+          throw new Error('Indexing timed out after 5 minutes.');
         }
         await new Promise((r) => setTimeout(r, 2500));
         operation = await ai.operations.get({ operation });
@@ -594,84 +594,107 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
     );
     const sourceId = insRes.rows[0].id;
 
-    // Multi-part split PDF flow
+    // Multi-part split PDF flow — return 202 immediately and index parts in the background
     if (pdfChunks && pdfChunks.length > 1) {
       const baseTitle = file.originalname.replace(/\.pdf$/i, '');
-      const savedParts = [];
-      let readyCount = 0;
-      let firstError = '';
+      const initialParts = [];
+      const partJobs = [];
 
       for (const chunk of pdfChunks) {
         const partLabel = `Part ${chunk.partIndex}/${pdfChunks.length}`;
         const partIns = await pool.query(
           `INSERT INTO bookly_source_parts (source_id, part_index, part_label, page_range, size_bytes, status)
            VALUES ($1, $2, $3, $4, $5, 'indexing')
-           RETURNING id`,
+           RETURNING id, source_id, part_index, part_label, page_range, size_bytes, gemini_document_name, status, error_message, created_at`,
           [sourceId, chunk.partIndex, partLabel, chunk.pageRange, chunk.sizeBytes]
         );
-        const partId = partIns.rows[0].id;
-
-        try {
-          const displayName = `${baseTitle} (${partLabel}, ${chunk.pageRange}).pdf`;
-          const { docName } = await uploadBufferToStoreWithRetry(ai, {
-            buffer: chunk.bytes,
-            mimeType: 'application/pdf',
-            displayName,
-            storeName,
-            customMetadata: [
-              { key: 'source_id', stringValue: String(sourceId) },
-              { key: 'part_id', stringValue: String(partId) },
-            ],
-          });
-
-          const updPart = await pool.query(
-            `UPDATE bookly_source_parts
-             SET status = 'ready', gemini_document_name = $1, error_message = ''
-             WHERE id = $2
-             RETURNING id, source_id, part_index, part_label, page_range, size_bytes, gemini_document_name, status, error_message, created_at`,
-            [docName, partId]
-          );
-          savedParts.push(updPart.rows[0]);
-          readyCount += 1;
-        } catch (partErr) {
-          const cleanErr = formatGeminiError(partErr);
-          if (!firstError) firstError = cleanErr;
-          const updPart = await pool.query(
-            `UPDATE bookly_source_parts
-             SET status = 'error', error_message = $1
-             WHERE id = $2
-             RETURNING id, source_id, part_index, part_label, page_range, size_bytes, gemini_document_name, status, error_message, created_at`,
-            [cleanErr, partId]
-          );
-          savedParts.push(updPart.rows[0]);
-        }
+        initialParts.push(partIns.rows[0]);
+        partJobs.push({
+          partId: partIns.rows[0].id,
+          partLabel,
+          pageRange: chunk.pageRange,
+          bytes: chunk.bytes,
+        });
       }
 
-      const failedCount = pdfChunks.length - readyCount;
-      let finalStatus = 'ready';
-      let finalErr = '';
-      if (readyCount === 0) {
-        finalStatus = 'error';
-        finalErr = firstError || 'All PDF parts failed to index.';
-      } else if (failedCount > 0) {
-        finalStatus = 'partial';
-        finalErr = `${readyCount}/${pdfChunks.length} parts ready; ${failedCount} failed (${firstError})`;
-      }
-
-      const updatedSrc = await pool.query(
-        `UPDATE bookly_sources
-         SET status = $1, error_message = $2, part_count = $3
-         WHERE id = $4
-         RETURNING id, file_name, mime_type, size_bytes, part_count, gemini_document_name, status, error_message, created_at`,
-        [finalStatus, finalErr, pdfChunks.length, sourceId]
+      const parentRowRes = await pool.query(
+        `SELECT id, file_name, mime_type, size_bytes, part_count, gemini_document_name, status, error_message, created_at
+         FROM bookly_sources WHERE id = $1`,
+        [sourceId]
       );
-      await pool.query('UPDATE bookly_notebooks SET updated_at = NOW() WHERE id = $1', [notebookId]);
 
-      const sourcePayload = { ...updatedSrc.rows[0], parts: savedParts };
-      if (readyCount === 0) {
-        return res.status(500).json({ error: finalErr, source: sourcePayload });
-      }
-      return res.status(201).json({ source: sourcePayload });
+      // Kick off background indexing so large textbooks never hit HTTP/proxy timeouts
+      setImmediate(async () => {
+        let readyCount = 0;
+        let firstError = '';
+        try {
+          for (const job of partJobs) {
+            // Stop if user deleted the source mid-indexing
+            const stillExists = await pool.query('SELECT id FROM bookly_sources WHERE id = $1', [sourceId]);
+            if (stillExists.rows.length === 0) break;
+
+            try {
+              const displayName = `${baseTitle} (${job.partLabel}, ${job.pageRange}).pdf`;
+              const { docName } = await uploadBufferToStoreWithRetry(ai, {
+                buffer: job.bytes,
+                mimeType: 'application/pdf',
+                displayName,
+                storeName,
+                customMetadata: [
+                  { key: 'source_id', stringValue: String(sourceId) },
+                  { key: 'part_id', stringValue: String(job.partId) },
+                ],
+              });
+
+              await pool.query(
+                `UPDATE bookly_source_parts
+                 SET status = 'ready', gemini_document_name = $1, error_message = ''
+                 WHERE id = $2`,
+                [docName, job.partId]
+              );
+              readyCount += 1;
+            } catch (partErr) {
+              const cleanErr = formatGeminiError(partErr);
+              if (!firstError) firstError = cleanErr;
+              await pool.query(
+                `UPDATE bookly_source_parts
+                 SET status = 'error', error_message = $1
+                 WHERE id = $2`,
+                [cleanErr, job.partId]
+              );
+            }
+            // Free chunk buffer reference after upload
+            job.bytes = null;
+          }
+
+          const failedCount = partJobs.length - readyCount;
+          let finalStatus = 'ready';
+          let finalErr = '';
+          if (readyCount === 0) {
+            finalStatus = 'error';
+            finalErr = firstError || 'All PDF parts failed to index.';
+          } else if (failedCount > 0) {
+            finalStatus = 'partial';
+            finalErr = `${readyCount}/${partJobs.length} parts ready; ${failedCount} failed (${firstError})`;
+          }
+
+          await pool.query(
+            `UPDATE bookly_sources SET status = $1, error_message = $2, part_count = $3 WHERE id = $4`,
+            [finalStatus, finalErr, partJobs.length, sourceId]
+          );
+          await pool.query('UPDATE bookly_notebooks SET updated_at = NOW() WHERE id = $1', [notebookId]);
+        } catch (bgErr) {
+          await pool.query(
+            `UPDATE bookly_sources SET status = 'error', error_message = $1 WHERE id = $2`,
+            [formatGeminiError(bgErr), sourceId]
+          ).catch(() => {});
+        }
+      });
+
+      return res.status(202).json({
+        source: { ...parentRowRes.rows[0], parts: initialParts },
+        background: true,
+      });
     }
 
     // Standard single-file upload flow

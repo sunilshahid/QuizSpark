@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { api, getLearnerToken } from './api';
 import Navbar from './components/Navbar';
@@ -7,11 +7,13 @@ import OnboardingModal from './components/OnboardingModal';
 import ProfileModal from './components/ProfileModal';
 import StudyPage from './pages/StudyPage';
 import ProgressPage from './pages/ProgressPage';
+import SparklyPage from './pages/SparklyPage';
 import AdminLoginPage from './pages/AdminLoginPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 
 export default function App() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [learner, setLearner] = useState(null);
   const [learnerChecked, setLearnerChecked] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -76,8 +78,22 @@ export default function App() {
   }, []);
 
   const isAdminRoute = pathname.startsWith('/admin');
+  const isLoginRoute = pathname === '/login';
+  const isSparklyRoute = pathname === '/sparkly';
   const isAdminDashboard = isAdminRoute && pathname !== '/admin/login';
-  const hideChrome = (focusMode && pathname === '/') || isAdminDashboard;
+  const hideChrome = (focusMode && pathname === '/') || isAdminDashboard || isLoginRoute || isSparklyRoute;
+
+  // Prevent flashing app background before auth check finishes on protected student routes
+  if (!learnerChecked && !isAdminRoute && !isLoginRoute) {
+    return (
+      <div className="min-h-[100dvh] flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500">
+        <div className="flex items-center gap-2.5 text-sm font-semibold">
+          <img src="/favicon.svg" alt="QuizSpark" className="h-8 w-8 rounded-xl animate-pulse" />
+          <span>Loading QuizSpark...</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -114,17 +130,54 @@ export default function App() {
       >
         <Routes>
           <Route
+            path="/login"
+            element={
+              learner ? (
+                <Navigate to="/" replace />
+              ) : (
+                <OnboardingModal
+                  standalone
+                  onComplete={(l) => {
+                    setLearner(l);
+                    navigate('/', { replace: true });
+                  }}
+                />
+              )
+            }
+          />
+          <Route
             path="/"
             element={
-              <StudyPage
-                learner={learner}
-                onUpdateLearner={setLearner}
-                onFocusModeChange={setFocusMode}
-              />
+              !learner ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <StudyPage
+                  learner={learner}
+                  onUpdateLearner={setLearner}
+                  onFocusModeChange={setFocusMode}
+                />
+              )
             }
           />
           <Route path="/test" element={<Navigate to="/" replace />} />
-          <Route path="/progress" element={<ProgressPage learner={learner} />} />
+          <Route
+            path="/sparkly"
+            element={
+              !learner ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <SparklyPage
+                  learner={learner}
+                  darkMode={darkMode}
+                  onToggleDark={() => setDarkMode((d) => !d)}
+                />
+              )
+            }
+          />
+          <Route
+            path="/progress"
+            element={!learner ? <Navigate to="/login" replace /> : <ProgressPage learner={learner} />}
+          />
           <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route
             path="/admin/*"
@@ -135,13 +188,11 @@ export default function App() {
               />
             }
           />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to={learner ? '/' : '/login'} replace />} />
         </Routes>
       </main>
 
-      {learnerChecked && !learner && !isAdminRoute && (
-        <OnboardingModal onComplete={(l) => setLearner(l)} />
-      )}
+
 
       {showProfileModal && learner && (
         <ProfileModal

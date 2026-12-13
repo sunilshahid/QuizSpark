@@ -527,6 +527,54 @@ async function initDb() {
       CREATE INDEX IF NOT EXISTS idx_bookly_source_parts_source ON bookly_source_parts (source_id, part_index ASC);
       CREATE INDEX IF NOT EXISTS idx_bookly_messages_notebook ON bookly_messages (notebook_id, id ASC);
 
+      -- Sparkly (Request-based Student AI Assistant)
+      ALTER TABLE learners ADD COLUMN IF NOT EXISTS sparkly_status VARCHAR(20) NOT NULL DEFAULT 'none';
+      ALTER TABLE learners ADD COLUMN IF NOT EXISTS sparkly_request_note TEXT NOT NULL DEFAULT '';
+      ALTER TABLE learners ADD COLUMN IF NOT EXISTS sparkly_requested_at TIMESTAMPTZ;
+      ALTER TABLE learners ADD COLUMN IF NOT EXISTS sparkly_daily_limit INTEGER;
+
+      CREATE TABLE IF NOT EXISTS sparkly_chats (
+        id SERIAL PRIMARY KEY,
+        learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+        title VARCHAR(200) NOT NULL DEFAULT 'New Chat',
+        model_id VARCHAR(120) NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS sparkly_messages (
+        id SERIAL PRIMARY KEY,
+        chat_id INTEGER NOT NULL REFERENCES sparkly_chats(id) ON DELETE CASCADE,
+        role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'model')),
+        content TEXT NOT NULL DEFAULT '',
+        model_id VARCHAR(120) NOT NULL DEFAULT '',
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS sparkly_attachments (
+        id SERIAL PRIMARY KEY,
+        chat_id INTEGER NOT NULL REFERENCES sparkly_chats(id) ON DELETE CASCADE,
+        message_id INTEGER NOT NULL REFERENCES sparkly_messages(id) ON DELETE CASCADE,
+        file_name VARCHAR(255) NOT NULL DEFAULT 'image',
+        mime_type VARCHAR(100) NOT NULL DEFAULT 'image/jpeg',
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_sparkly_chats_learner ON sparkly_chats (learner_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_sparkly_messages_chat ON sparkly_messages (chat_id, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_sparkly_attachments_msg ON sparkly_attachments (message_id);
+
+      INSERT INTO app_settings (key, value) VALUES
+        ('sparkly_enabled', 'true'),
+        ('sparkly_daily_limit', '20'),
+        ('sparkly_model_id', '')
+      ON CONFLICT (key) DO NOTHING;
+
       CREATE TABLE IF NOT EXISTS ai_models (
         id SERIAL PRIMARY KEY,
         model_id VARCHAR(120) UNIQUE NOT NULL,

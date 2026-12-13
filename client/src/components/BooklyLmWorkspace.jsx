@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowUp,
@@ -55,7 +56,9 @@ export default function BooklyLmWorkspace({
   onExit,
   onSavedMcqs,
 }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { isFullscreen, isSupported: fullscreenSupported, toggleFullscreen } = useFullscreen();
+  const restoredNotebookRef = useRef(false);
 
   // Global state
   const [configured, setConfigured] = useState(true);
@@ -186,7 +189,34 @@ export default function BooklyLmWorkspace({
     loadHome();
   }, []);
 
-  async function openNotebook(id) {
+  // Restore open notebook from URL ?notebook=<id> on page reload
+  useEffect(() => {
+    if (loadingHome || restoredNotebookRef.current) return;
+    restoredNotebookRef.current = true;
+    const urlNbId = Number(searchParams.get('notebook'));
+    if (urlNbId && notebooks.some((n) => n.id === urlNbId)) {
+      openNotebook(urlNbId, { updateUrl: false });
+    }
+  }, [loadingHome, notebooks]);
+
+  // Auto-poll every 4s while any source or part is indexing in the background
+  useEffect(() => {
+    if (!activeNotebook) return;
+    const hasIndexing = sources.some(
+      (s) => s.status === 'indexing' || (Array.isArray(s.parts) && s.parts.some((p) => p.status === 'indexing'))
+    );
+    if (!hasIndexing) return;
+    const timer = setInterval(() => {
+      api.getBooklyNotebook(activeNotebook.id)
+        .then((fresh) => {
+          if (Array.isArray(fresh.sources)) setSources(fresh.sources);
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [activeNotebook?.id, sources]);
+
+  async function openNotebook(id, { updateUrl = true } = {}) {
     setLoadingNotebook(true);
     setError('');
     setMobileTab('chat');
@@ -200,6 +230,12 @@ export default function BooklyLmWorkspace({
       setDeselectedPartIds([]);
       setMessages(res.messages || []);
       if (res.notebook?.model_id) setSelectedModel(res.notebook.model_id);
+      if (updateUrl) {
+        const next = new URLSearchParams(searchParams);
+        next.set('tab', 'bookly_lm');
+        next.set('notebook', String(id));
+        setSearchParams(next, { replace: true });
+      }
     } catch (err) {
       setError(err.message || 'Could not open notebook.');
     } finally {
@@ -209,6 +245,9 @@ export default function BooklyLmWorkspace({
 
   function closeNotebook() {
     abortRef.current?.abort();
+    const next = new URLSearchParams(searchParams);
+    next.delete('notebook');
+    setSearchParams(next, { replace: true });
     setActiveNotebook(null);
     setSources([]);
     setExpandedSources({});
@@ -259,7 +298,7 @@ export default function BooklyLmWorkspace({
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const isLargePdf = file.name.toLowerCase().endsWith('.pdf') && file.size > 10 * 1024 * 1024;
+        const isLargePdf = file.name.toLowerCase().endsWith('.pdf') && file.size > 2 * 1024 * 1024;
         setUploadingStatus(
           isLargePdf
             ? `Splitting & indexing ${i + 1}/${files.length}: ${file.name}...`
@@ -819,7 +858,7 @@ export default function BooklyLmWorkspace({
                       <>
                         <Upload className="w-6 h-6" />
                         <span className="text-sm font-semibold">Select Book PDF, Syllabus, or Notes</span>
-                        <span className="text-[11px] text-slate-500 text-center">PDF (auto-split if &gt;10 MB), PPTX, DOCX, XLSX, CSV, TXT, MD, Images · up to 100 MB</span>
+                        <span className="text-[11px] text-slate-500 text-center">PDF (auto-split if &gt;2 MB), PPTX, DOCX, XLSX, CSV, TXT, MD, Images · up to 100 MB</span>
                       </>
                     )}
                   </button>

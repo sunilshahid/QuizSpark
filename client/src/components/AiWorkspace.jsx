@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Menu,
   X,
@@ -63,6 +64,8 @@ export default function AiWorkspace({
     ai_about_me: admin?.ai_about_me || '',
     ai_memory_enabled: admin?.ai_memory_enabled !== false,
   });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const restoredChatRef = useRef(false);
   const { isFullscreen, isSupported: fullscreenSupported, toggleFullscreen } = useFullscreen();
   const [memories, setMemories] = useState([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
@@ -304,7 +307,26 @@ export default function AiWorkspace({
     }
   }, [input]);
 
+  function setUrlChatId(cid) {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'ai');
+    if (cid) next.set('chat', String(cid));
+    else next.delete('chat');
+    setSearchParams(next, { replace: true });
+  }
+
+  // Restore open chat from URL ?chat=<id> on reload
+  useEffect(() => {
+    if (restoredChatRef.current || chats.length === 0) return;
+    restoredChatRef.current = true;
+    const urlChatId = Number(searchParams.get('chat'));
+    if (urlChatId && chats.some((c) => c.id === urlChatId)) {
+      openChat(urlChatId);
+    }
+  }, [chats]);
+
   function startNewChat() {
+    setUrlChatId(null);
     setActiveChatId(null);
     setMessages([]);
     attachedFiles.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
@@ -321,6 +343,7 @@ export default function AiWorkspace({
     try {
       const res = await api.getAiChat(chatId);
       setActiveChatId(res.chat.id);
+      setUrlChatId(res.chat.id);
       if (res.chat.persona_id) setSelectedPersonaId(res.chat.persona_id);
       if (res.chat.model_id) setSelectedModel(res.chat.model_id);
       setMessages(

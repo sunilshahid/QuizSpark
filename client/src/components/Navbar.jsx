@@ -1,10 +1,11 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Sparkles, BarChart3, ShieldCheck, Moon, Sun, UserRound, ArrowLeft, Download } from 'lucide-react';
+import { Sparkles, Bot, BarChart3, ShieldCheck, Moon, Sun, UserRound, ArrowLeft, Download } from 'lucide-react';
 import { usePwaInstall } from '../utils/fullscreen';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Study', icon: Sparkles },
+  { to: '/sparkly', label: 'Sparkly', icon: Bot },
   { to: '/progress', label: 'Progress', icon: BarChart3 },
   { to: '/admin', label: 'Admin', icon: ShieldCheck },
 ];
@@ -110,7 +111,7 @@ export default function Navbar({ learner, onOpenProfile, darkMode, onToggleDark,
       {/* Mobile Sticky Bottom Navigation (3 clean tabs, hidden in Admin & Focus Mode) */}
       {!isAdminRoute && (
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md pb-[env(safe-area-inset-bottom,0px)]">
-          <div className="grid grid-cols-3 h-16">
+          <div className="grid grid-cols-4 h-16">
             {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}

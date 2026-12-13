@@ -12,6 +12,7 @@ const testRoutes = require('./routes/tests');
 const adminRoutes = require('./routes/admin');
 const aiRoutes = require('./routes/ai');
 const booklyRoutes = require('./routes/bookly');
+const sparklyRoutes = require('./routes/sparkly');
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -38,6 +39,7 @@ app.use('/api/tests', testRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/bookly', booklyRoutes);
+app.use('/api/sparkly', sparklyRoutes);
 
 // Serve built React frontend in production
 const distPath = path.join(__dirname, '..', 'dist');

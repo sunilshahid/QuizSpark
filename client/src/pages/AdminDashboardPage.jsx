@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -46,6 +46,7 @@ import BooklyLmWorkspace from '../components/BooklyLmWorkspace';
 
 export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [admin, setAdmin] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState('manual');
@@ -73,13 +74,29 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
       .then(([{ admin: me }, m]) => {
         setAdmin(me);
         setMeta(m);
-        const firstTab =
+        const allowedTabIds = new Set([
+          (me.is_super_admin || me.can_use_ai) && 'ai',
+          (me.is_super_admin || me.can_use_bookly_lm) && 'bookly_lm',
+          (me.is_super_admin || me.can_upload) && 'manual',
+          (me.is_super_admin || me.can_upload) && 'bulk',
+          (me.is_super_admin || me.can_upload || me.can_manage_bank) && 'drafts',
+          (me.is_super_admin || me.can_create_tests || me.can_view_test_results) && 'tests',
+          (me.is_super_admin || me.can_manage_bank) && 'categories',
+          (me.is_super_admin || me.can_manage_bank) && 'bank',
+          (me.is_super_admin || me.can_view_data) && 'analytics',
+          (me.is_super_admin || me.can_view_data) && 'requests',
+          (me.is_super_admin || me.can_view_data) && 'sparkly',
+          (me.is_super_admin || me.can_create_admin) && 'team',
+        ].filter(Boolean));
+        const urlTab = searchParams.get('tab');
+        const defaultTab =
           (me.is_super_admin || me.can_upload) ? 'manual' :
           me.can_manage_bank ? 'drafts' :
           (me.can_create_tests || me.can_view_test_results) ? 'tests' :
           me.can_view_data ? 'analytics' :
           me.can_create_admin ? 'team' :
           (me.can_use_ai ? 'ai' : me.can_use_bookly_lm ? 'bookly_lm' : 'manual');
+        const firstTab = urlTab && allowedTabIds.has(urlTab) ? urlTab : defaultTab;
         setActiveTab(firstTab);
         if (firstTab !== 'ai' && firstTab !== 'bookly_lm') setLastNonAiTab(firstTab);
       })
@@ -137,6 +154,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
     canManageBank && { id: 'bank', label: 'Question Bank', icon: Database },
     canViewData && { id: 'analytics', label: 'Learner Data', icon: BarChart3 },
     canViewData && { id: 'requests', label: 'User Requests', icon: Bell },
+    canViewData && { id: 'sparkly', label: 'Sparkly Portal', icon: Bot },
     canCreateAdmin && { id: 'team', label: 'Admins & Roles', icon: Users },
   ].filter(Boolean);
 
@@ -147,6 +165,9 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
     if (id !== 'ai' && id !== 'bookly_lm') setLastNonAiTab(id);
     setActiveTab(id);
     setMenuOpen(false);
+    const next = new URLSearchParams();
+    next.set('tab', id);
+    setSearchParams(next, { replace: true });
   }
 
   // Full-screen Gemini-style AI Workspace (zero double-hamburger, zero nested card padding)
@@ -158,7 +179,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
         onToggleDarkMode={onToggleDark}
         canManageBank={canManageBank}
         onSavedMcqs={refreshMeta}
-        onExit={() => setActiveTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai' && t.id !== 'bookly_lm')?.id || 'manual')}
+        onExit={() => selectTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai' && t.id !== 'bookly_lm')?.id || 'manual')}
       />
     );
   }
@@ -171,7 +192,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
         onToggleDarkMode={onToggleDark}
         canManageBank={canManageBank}
         onSavedMcqs={refreshMeta}
-        onExit={() => setActiveTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai' && t.id !== 'bookly_lm')?.id || 'manual')}
+        onExit={() => selectTab(lastNonAiTab || tabs.find((t) => t.id !== 'ai' && t.id !== 'bookly_lm')?.id || 'manual')}
       />
     );
   }
@@ -4190,6 +4211,291 @@ function AiAssistantSection({ meta, canManageBank, onSaved }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+
+/* ============================================================================
+ * 9. SPARKLY STUDENT AI CONTROL PORTAL
+ * ========================================================================== */
+function SparklyPortalSection() {
+  const [loading, setLoading] = useState(true);
+  const [configured, setConfigured] = useState(true);
+  const [settings, setSettings] = useState({ enabled: true, daily_limit: 20, model_id: '' });
+  const [models, setModels] = useState([]);
+  const [learners, setLearners] = useState([]);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [filter, setFilter] = useState('all'); // 'all' | 'pending' | 'approved' | 'revoked'
+  const [search, setSearch] = useState('');
+  const [msg, setMsg] = useState('');
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await api.getSparklyAdminOverview();
+      setConfigured(Boolean(res.configured));
+      setSettings(res.settings || { enabled: true, daily_limit: 20, model_id: '' });
+      setModels(res.models || []);
+      setLearners(res.learners || []);
+    } catch (err) {
+      setMsg(err.message || 'Could not load Sparkly Portal.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function saveGlobalSettings(nextSettings) {
+    setSavingSettings(true);
+    setMsg('');
+    try {
+      const res = await api.updateSparklyAdminSettings(nextSettings);
+      if (res.settings) setSettings(res.settings);
+      setMsg('Sparkly global settings updated.');
+    } catch (err) {
+      setMsg(err.message || 'Could not update settings.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function updateLearner(learnerId, payload) {
+    setMsg('');
+    try {
+      await api.updateSparklyLearnerAccess(learnerId, payload);
+      await load();
+    } catch (err) {
+      setMsg(err.message || 'Could not update student access.');
+    }
+  }
+
+  const pendingCount = learners.filter((l) => l.sparkly_status === 'pending').length;
+  const approvedCount = learners.filter((l) => l.sparkly_status === 'approved').length;
+
+  const filteredLearners = learners.filter((l) => {
+    if (filter !== 'all' && l.sparkly_status !== filter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      return (
+        String(l.name || '').toLowerCase().includes(q) ||
+        String(l.username || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  if (loading) {
+    return <div className="p-6 text-center text-sm text-slate-500">Loading Sparkly Control Portal...</div>;
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Global Settings Card */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <Bot className="w-5 h-5 text-fuchsia-500" />
+              Sparkly Student AI Controls
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Approve student requests, set daily message caps, and choose which Gemini model Sparkly uses.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={savingSettings}
+            onClick={() => saveGlobalSettings({ ...settings, enabled: !settings.enabled })}
+            className={`rounded-full px-4 py-1.5 text-xs font-bold border transition ${
+              settings.enabled
+                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                : 'border-rose-400 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {settings.enabled ? '✓ Sparkly Enabled Globally' : 'Paused Globally'}
+          </button>
+        </div>
+
+        {!configured && (
+          <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+            GEMINI_API_KEY is not configured on the server yet.
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Student Model
+            </label>
+            <select
+              value={settings.model_id || ''}
+              onChange={(e) => setSettings((s) => ({ ...s, model_id: e.target.value }))}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+            >
+              <option value="">Auto (Prefer Flash)</option>
+              {models.map((m) => (
+                <option key={m.model_id} value={m.model_id}>
+                  {m.display_name} ({m.model_id})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Default Daily Message Limit / Student
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={500}
+              value={settings.daily_limit}
+              onChange={(e) => setSettings((s) => ({ ...s, daily_limit: Number(e.target.value) || 20 }))}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div className="flex items-end">
+            <button
+              type="button"
+              disabled={savingSettings}
+              onClick={() => saveGlobalSettings(settings)}
+              className="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-2 text-sm transition"
+            >
+              {savingSettings ? 'Saving...' : 'Save Global Controls'}
+            </button>
+          </div>
+        </div>
+
+        {msg && <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">{msg}</p>}
+      </div>
+
+      {/* Student Access & Usage Table */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              ['all', `All (${learners.length})`],
+              ['pending', `Pending (${pendingCount})`],
+              ['approved', `Approved (${approvedCount})`],
+              ['revoked', 'Revoked'],
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setFilter(k)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold border transition ${
+                  filter === k
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search student name or @username..."
+            className="w-full sm:w-64 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs"
+          />
+        </div>
+
+        <div className="space-y-2.5">
+          {filteredLearners.length === 0 ? (
+            <p className="text-xs text-slate-500 text-center py-8">No students match this filter.</p>
+          ) : (
+            filteredLearners.map((l) => {
+              const effLimit = l.sparkly_daily_limit || settings.daily_limit;
+              return (
+                <div
+                  key={l.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm">{l.name}</span>
+                      <span className="text-xs text-slate-500">@{l.username}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          l.sparkly_status === 'approved'
+                            ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                            : l.sparkly_status === 'pending'
+                            ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                            : l.sparkly_status === 'revoked'
+                            ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                        }`}
+                      >
+                        {l.sparkly_status || 'none'}
+                      </span>
+                    </div>
+                    {l.sparkly_request_note && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300 italic">
+                        "{l.sparkly_request_note}"
+                      </p>
+                    )}
+                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-3">
+                      <span>Today: <strong>{l.used_today}</strong> / {effLimit} msgs</span>
+                      <span>Total: <strong>{l.total_messages}</strong> msgs</span>
+                      <span>Tokens: <strong>{Number(l.total_tokens || 0).toLocaleString()}</strong></span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {l.sparkly_status !== 'approved' ? (
+                      <button
+                        type="button"
+                        onClick={() => updateLearner(l.id, { sparkly_status: 'approved' })}
+                        className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-semibold transition"
+                      >
+                        Approve
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => updateLearner(l.id, { sparkly_status: 'revoked' })}
+                        className="rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 text-xs font-semibold transition"
+                      >
+                        Revoke
+                      </button>
+                    )}
+                    {l.sparkly_status === 'pending' && (
+                      <button
+                        type="button"
+                        onClick={() => updateLearner(l.id, { sparkly_status: 'revoked' })}
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                      >
+                        Reject
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const raw = window.prompt(
+                          `Custom daily message limit for ${l.name} (leave blank for global default ${settings.daily_limit}):`,
+                          l.sparkly_daily_limit ?? ''
+                        );
+                        if (raw === null) return;
+                        updateLearner(l.id, { sparkly_daily_limit: raw.trim() === '' ? null : Number(raw) });
+                      }}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-400"
+                    >
+                      Limit: {l.sparkly_daily_limit ?? 'Auto'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 }

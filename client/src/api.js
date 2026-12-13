@@ -229,6 +229,73 @@ export const api = {
     }
   },
 
+  // Sparkly (Request-based Student AI + Admin Control Portal)
+  getSparklyStatus: () => request('/sparkly/status'),
+  requestSparklyAccess: (note = '') =>
+    request('/sparkly/request', { method: 'POST', body: JSON.stringify({ note }) }),
+  getSparklyChats: () => request('/sparkly/chats'),
+  getSparklyChat: (chatId) => request(`/sparkly/chats/${chatId}`),
+  deleteSparklyChat: (chatId) => request(`/sparkly/chats/${chatId}`, { method: 'DELETE' }),
+  sparklyChatStream: async (formData, { signal, onEvent } = {}) => {
+    const headers = {};
+    const learnerToken = getLearnerToken();
+    if (learnerToken) headers['x-learner-token'] = learnerToken;
+
+    const res = await fetch(`${API_BASE}/sparkly/chat/stream`, {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal,
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Request failed (${res.status})`);
+    }
+    if (!res.body) throw new Error('Streaming not supported by browser.');
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const dispatchChunk = (rawBlock) => {
+      const line = rawBlock.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr) return;
+      const ev = JSON.parse(jsonStr);
+      if (ev.type === 'error') throw new Error(ev.error || 'Sparkly stream error.');
+      onEvent?.(ev);
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        try {
+          dispatchChunk(part);
+        } catch (parseErr) {
+          if (parseErr?.message && !String(parseErr.message).includes('JSON')) throw parseErr;
+        }
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      try {
+        dispatchChunk(buffer);
+      } catch (parseErr) {
+        if (parseErr?.message && !String(parseErr.message).includes('JSON')) throw parseErr;
+      }
+    }
+  },
+  getSparklyAdminOverview: () => request('/sparkly/admin/overview'),
+  updateSparklyAdminSettings: (payload) =>
+    request('/sparkly/admin/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
+  updateSparklyLearnerAccess: (learnerId, payload) =>
+    request(`/sparkly/admin/learners/${learnerId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
   sendAiChat: (formData) => request('/ai/chat', { method: 'POST', body: formData }),
   aiChat: (formData, signal) => request('/ai/chat', { method: 'POST', body: formData, signal }),
   aiChatStream: async (formData, { signal, onEvent } = {}) => {

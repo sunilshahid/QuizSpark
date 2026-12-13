@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Eye, EyeOff, HelpCircle, LogIn, Send, UserCheck } from 'lucide-react';
 import { api, setLearnerToken } from '../api';
 
-export default function OnboardingModal({ onComplete, allowCancel = false, onCancel }) {
-  const [tab, setTab] = useState('register'); // 'register' | 'login' | 'request'
+export default function OnboardingModal({ onComplete, allowCancel = false, onCancel, standalone = false }) {
+  const [tab, setTab] = useState(standalone ? 'login' : 'register'); // 'register' | 'login' | 'request'
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -85,7 +86,7 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+    <div className={standalone ? "min-h-[100dvh] w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 p-4" : "fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"}>
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 max-h-[92vh] overflow-y-auto animate-pop-in">
         <div className="flex items-center gap-3 mb-5">
           <img src="/favicon.svg" alt="QuizSpark" className="h-11 w-11 rounded-xl shadow-md shrink-0" />
@@ -418,6 +419,16 @@ export default function OnboardingModal({ onComplete, allowCancel = false, onCan
           </form>
         )}
       </div>
+      {standalone && (
+        <div className="mt-4 text-center">
+          <Link
+            to="/admin/login"
+            className="text-xs font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 transition"
+          >
+            Admin Console Login &rarr;
+          </Link>
+        </div>
+      )}
     </div>
   );
 }
