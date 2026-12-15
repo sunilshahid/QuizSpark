@@ -613,6 +613,22 @@ ${progress.summaryText}`;
 // ADMIN SPARKLY CONTROL PORTAL ENDPOINTS (requireAdmin + can_view_data)
 // ============================================================================
 
+// GET /api/sparkly/admin/badge-counts — Pending counts for User Requests & Sparkly Portal red badges
+router.get('/admin/badge-counts', requireAdmin, requirePermission('can_view_data'), async (_req, res, next) => {
+  try {
+    const [supRes, spkRes] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS cnt FROM support_requests WHERE status = 'pending'`),
+      pool.query(`SELECT COUNT(*)::int AS cnt FROM learners WHERE sparkly_status = 'pending'`),
+    ]);
+    res.json({
+      pending_support_requests: Number(supRes.rows[0]?.cnt || 0),
+      pending_sparkly_requests: Number(spkRes.rows[0]?.cnt || 0),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/sparkly/admin/overview
 router.get('/admin/overview', requireAdmin, requirePermission('can_view_data'), async (_req, res, next) => {
   try {

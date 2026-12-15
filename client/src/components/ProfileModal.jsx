@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Eye, EyeOff, Flame, Pencil, RefreshCw, Save, UserPlus, UserRound, X } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Flame, LogOut, Pencil, RefreshCw, Save, UserPlus, UserRound, X } from 'lucide-react';
 import { api } from '../api';
 
-export default function ProfileModal({ learner, onUpdated, onSwitchUser, onClose }) {
+export default function ProfileModal({ learner, onUpdated, onSwitchUser, onLogout, onClose }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(learner?.name || '');
   const [username, setUsername] = useState(learner?.username || '');
@@ -130,6 +130,17 @@ export default function ProfileModal({ learner, onUpdated, onSwitchUser, onClose
               <RefreshCw className="w-3.5 h-3.5 shrink-0" />
               Refresh App for Latest Updates
             </button>
+
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 font-semibold py-2.5 text-sm hover:bg-rose-100 dark:hover:bg-rose-950/60 transition"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                Log Out
+              </button>
+            )}
           </div>
         ) : (
           <form onSubmit={handleSave} className="space-y-3.5">

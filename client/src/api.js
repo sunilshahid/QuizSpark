@@ -292,6 +292,7 @@ export const api = {
       }
     }
   },
+  getAdminBadgeCounts: () => request('/sparkly/admin/badge-counts'),
   getSparklyAdminOverview: () => request('/sparkly/admin/overview'),
   updateSparklyAdminSettings: (payload) =>
     request('/sparkly/admin/settings', { method: 'PATCH', body: JSON.stringify(payload) }),

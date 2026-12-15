@@ -2,6 +2,7 @@ const express = require('express');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 const multer = require('multer');
 const { PDFDocument } = require('pdf-lib');
 const { GoogleGenAI } = require('@google/genai');
@@ -11,6 +12,7 @@ const { normalizeTags, validateMcqItem } = require('../utils/regexParser');
 
 const router = express.Router();
 
+const PDF_COMPRESS_THRESHOLD_BYTES = 3 * 1024 * 1024; // Auto-compress PDFs larger than 3 MB via Ghostscript
 const PDF_SPLIT_THRESHOLD_BYTES = 2 * 1024 * 1024; // Split PDFs larger than 2 MB
 const PDF_CHUNK_MAX_BYTES = Math.floor(1.9 * 1024 * 1024); // Target <= 1.9 MB per part
 
@@ -165,6 +167,51 @@ async function createGeminiFileSearchStore(ai, displayName) {
     }
     throw err;
   }
+}
+
+function compressPdfWithGhostscript(inputPath) {
+  return new Promise((resolve) => {
+    const outPath = `${inputPath}.compressed.pdf`;
+    const args = [
+      '-sDEVICE=pdfwrite',
+      '-dCompatibilityLevel=1.4',
+      '-dPDFSETTINGS=/ebook',
+      '-dDownsampleColorImages=true',
+      '-dDownsampleGrayImages=true',
+      '-dColorImageDownsampleType=/Bicubic',
+      '-dGrayImageDownsampleType=/Bicubic',
+      '-dColorImageResolution=144',
+      '-dGrayImageResolution=144',
+      '-dAutoFilterColorImages=false',
+      '-dColorImageFilter=/DCTEncode',
+      '-dJPEGQ=50',
+      '-dNOPAUSE',
+      '-dQUIET',
+      '-dBATCH',
+      `-sOutputFile=${outPath}`,
+      inputPath,
+    ];
+    execFile('gs', args, { timeout: 180000 }, async (err) => {
+      if (err) {
+        fs.promises.unlink(outPath).catch(() => {});
+        return resolve({ compressedPath: null });
+      }
+      try {
+        const [origStat, compStat] = await Promise.all([
+          fs.promises.stat(inputPath),
+          fs.promises.stat(outPath),
+        ]);
+        if (compStat.size > 0 && compStat.size < origStat.size * 0.95) {
+          return resolve({ compressedPath: outPath, sizeBytes: compStat.size });
+        }
+        fs.promises.unlink(outPath).catch(() => {});
+        return resolve({ compressedPath: null });
+      } catch {
+        fs.promises.unlink(outPath).catch(() => {});
+        return resolve({ compressedPath: null });
+      }
+    });
+  });
 }
 
 async function splitPdfUnderLimit(pdfBuffer, maxBytes = PDF_CHUNK_MAX_BYTES) {
@@ -595,6 +642,7 @@ router.delete('/notebooks/:id/messages', async (req, res, next) => {
 // POST /api/bookly/notebooks/:id/sources — Upload & index a source (auto-splits PDFs > 10 MB into <= 10 MB parts)
 router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, res, next) => {
   const tempPath = req.file?.path || '';
+  let compressedPath = '';
   try {
     if (!isAiConfigured()) {
       return res.status(400).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
@@ -610,8 +658,19 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
     if (!file) return res.status(400).json({ error: 'Please select a file to upload.' });
 
     const mimeType = file.resolvedMimeType || resolveSourceMime(file) || 'application/octet-stream';
-    const fileBuffer = await fs.promises.readFile(file.path);
-    const totalSizeBytes = file.size || fileBuffer.length;
+    let activeFilePath = file.path;
+
+    // Auto-compress large PDFs (> 3 MB) with Ghostscript (144 DPI / 50% JPEG) before splitting
+    if (mimeType === 'application/pdf' && (file.size || 0) > PDF_COMPRESS_THRESHOLD_BYTES) {
+      const comp = await compressPdfWithGhostscript(file.path);
+      if (comp.compressedPath) {
+        compressedPath = comp.compressedPath;
+        activeFilePath = comp.compressedPath;
+      }
+    }
+
+    const fileBuffer = await fs.promises.readFile(activeFilePath);
+    const totalSizeBytes = fileBuffer.length;
 
     const ai = getAiClient();
     let storeName = nbRes.rows[0].store_name;
@@ -779,6 +838,9 @@ router.post('/notebooks/:id/sources', uploadSource.single('file'), async (req, r
   } finally {
     if (tempPath) {
       fs.promises.unlink(tempPath).catch(() => {});
+    }
+    if (compressedPath) {
+      fs.promises.unlink(compressedPath).catch(() => {});
     }
   }
 });

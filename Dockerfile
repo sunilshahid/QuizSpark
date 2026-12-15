@@ -8,6 +8,7 @@ RUN npm run build
 
 # Stage 2: Production Node.js + Express server
 FROM node:20-alpine
+RUN apk add --no-cache ghostscript
 WORKDIR /app
 COPY server/package*.json ./server/
 RUN npm --prefix server install --omit=dev --no-audit --no-fund

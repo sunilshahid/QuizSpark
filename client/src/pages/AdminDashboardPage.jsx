@@ -43,6 +43,7 @@ import {
 import { api, getAdminToken, setAdminToken } from '../api';
 import AiWorkspace from '../components/AiWorkspace';
 import BooklyLmWorkspace from '../components/BooklyLmWorkspace';
+import { computeCascadingOptions } from '../utils/cascadingFilters';
 
 export default function AdminDashboardPage({ darkMode, onToggleDark }) {
   const navigate = useNavigate();
@@ -59,10 +60,26 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
     topics: [],
     tags: ['Past Paper', 'General', 'Book Question'],
   });
+  const [badgeCounts, setBadgeCounts] = useState({
+    pending_support_requests: 0,
+    pending_sparkly_requests: 0,
+  });
 
   async function refreshMeta() {
     const m = await api.getMeta();
     setMeta(m);
+  }
+
+  async function refreshBadgeCounts() {
+    try {
+      const counts = await api.getAdminBadgeCounts();
+      setBadgeCounts({
+        pending_support_requests: Number(counts?.pending_support_requests || 0),
+        pending_sparkly_requests: Number(counts?.pending_sparkly_requests || 0),
+      });
+    } catch {
+      // Ignore transient polling errors or insufficient permissions
+    }
   }
 
   useEffect(() => {
@@ -124,6 +141,18 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
     };
   }, [menuOpen]);
 
+  useEffect(() => {
+    if (!admin || !(admin.is_super_admin || admin.can_view_data)) return;
+    refreshBadgeCounts();
+    const timer = setInterval(refreshBadgeCounts, 30000);
+    const onFocus = () => refreshBadgeCounts();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [admin]);
+
   function handleLogout() {
     setAdminToken('');
     navigate('/admin/login', { replace: true });
@@ -153,10 +182,12 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
     canManageBank && { id: 'categories', label: 'Categories & Tags', icon: FolderTree },
     canManageBank && { id: 'bank', label: 'Question Bank', icon: Database },
     canViewData && { id: 'analytics', label: 'Learner Data', icon: BarChart3 },
-    canViewData && { id: 'requests', label: 'User Requests', icon: Bell },
-    canViewData && { id: 'sparkly', label: 'Sparkly Portal', icon: Bot },
+    canViewData && { id: 'requests', label: 'User Requests', icon: Bell, badge: badgeCounts.pending_support_requests || 0 },
+    canViewData && { id: 'sparkly', label: 'Sparkly Portal', icon: Bot, badge: badgeCounts.pending_sparkly_requests || 0 },
     canCreateAdmin && { id: 'team', label: 'Admins & Roles', icon: Users },
   ].filter(Boolean);
+
+  const totalPendingBadges = (badgeCounts.pending_support_requests || 0) + (badgeCounts.pending_sparkly_requests || 0);
 
   const currentTabObj = tabs.find((t) => t.id === activeTab) || tabs[0];
   const CurrentIcon = currentTabObj?.icon || Shield;
@@ -208,9 +239,15 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
               type="button"
               onClick={() => setMenuOpen(true)}
               aria-label="Open admin menu"
-              className="lg:hidden shrink-0 h-9 w-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition"
+              className="relative lg:hidden shrink-0 h-9 w-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition"
             >
               <Menu className="w-5 h-5" />
+              {totalPendingBadges > 0 && (
+                <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500 ring-2 ring-white dark:ring-slate-950" />
+                </span>
+              )}
             </button>
             <div className="lg:hidden flex items-center gap-1.5 min-w-0">
               <CurrentIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -282,7 +319,7 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
             </div>
 
             <nav className="flex-1 min-h-0 px-3 py-3 space-y-1 overflow-y-auto overscroll-contain overscroll-contain">
-              {tabs.map(({ id, label, icon: Icon }) => (
+              {tabs.map(({ id, label, icon: Icon, badge }) => (
                 <button
                   key={id}
                   type="button"
@@ -293,8 +330,18 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
                       : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{label}</span>
+                  <span className="relative shrink-0">
+                    <Icon className="w-4 h-4" />
+                    {badge > 0 && (
+                      <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900" />
+                    )}
+                  </span>
+                  <span className="truncate flex-1 text-left">{label}</span>
+                  {badge > 0 && (
+                    <span className="shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow-sm">
+                      {badge > 99 ? '99+' : badge}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
@@ -327,19 +374,29 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
           </div>
 
           <nav className="space-y-1.5">
-            {tabs.map(({ id, label, icon: Icon }) => (
+            {tabs.map(({ id, label, icon: Icon, badge }) => (
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => selectTab(id)}
                 className={`w-full flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                   activeTab === id
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{label}</span>
+                <span className="relative shrink-0">
+                  <Icon className="w-4 h-4" />
+                  {badge > 0 && (
+                    <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900" />
+                  )}
+                </span>
+                <span className="truncate flex-1 text-left">{label}</span>
+                {badge > 0 && (
+                  <span className="shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow-sm">
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -377,8 +434,8 @@ export default function AdminDashboardPage({ darkMode, onToggleDark }) {
           {activeTab === 'categories' && canManageBank && <CategoriesSection onChanged={refreshMeta} />}
           {activeTab === 'bank' && canManageBank && <QuestionBankSection meta={meta} onChanged={refreshMeta} />}
           {activeTab === 'analytics' && canViewData && <AnalyticsSection />}
-          {activeTab === 'requests' && canViewData && <RequestsSection />}
-          {activeTab === 'sparkly' && canViewData && <SparklyPortalSection />}
+          {activeTab === 'requests' && canViewData && <RequestsSection onChanged={refreshBadgeCounts} />}
+          {activeTab === 'sparkly' && canViewData && <SparklyPortalSection onChanged={refreshBadgeCounts} />}
           {activeTab === 'team' && canCreateAdmin && <TeamSection currentAdminId={admin.id} isSuperAdmin={Boolean(admin.is_super_admin)} />}
         </div>
       </div>
@@ -2519,7 +2576,7 @@ function AnalyticsSection() {
 /* ============================================================================
  * 5B. STUDENT SUPPORT & PASSWORD RESET REQUESTS
  * ========================================================================== */
-function RequestsSection() {
+function RequestsSection({ onChanged }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [newPasswords, setNewPasswords] = useState({});
@@ -2556,6 +2613,7 @@ function RequestsSection() {
       });
       setMsg(`Password reset for @${r.username} and request resolved!`);
       await load();
+      onChanged?.();
     } catch (err) {
       alert(err.message);
     } finally {
@@ -2570,6 +2628,7 @@ function RequestsSection() {
       await api.resolveAdminRequest(r.id, { admin_note: notes[r.id] || '' });
       setMsg('Request marked as resolved.');
       await load();
+      onChanged?.();
     } catch (err) {
       alert(err.message);
     } finally {
@@ -4220,7 +4279,7 @@ function AiAssistantSection({ meta, canManageBank, onSaved }) {
 /* ============================================================================
  * 9. SPARKLY STUDENT AI CONTROL PORTAL
  * ========================================================================== */
-function SparklyPortalSection() {
+function SparklyPortalSection({ onChanged }) {
   const [loading, setLoading] = useState(true);
   const [configured, setConfigured] = useState(true);
   const [settings, setSettings] = useState({ enabled: true, daily_limit: 20, model_id: '' });
@@ -4269,6 +4328,7 @@ function SparklyPortalSection() {
     try {
       await api.updateSparklyLearnerAccess(learnerId, payload);
       await load();
+      onChanged?.();
     } catch (err) {
       setMsg(err.message || 'Could not update student access.');
     }

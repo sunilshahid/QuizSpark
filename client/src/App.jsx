@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
-import { api, getLearnerToken } from './api';
+import { api, getLearnerToken, setLearnerToken } from './api';
 import Navbar from './components/Navbar';
 import OnboardingModal from './components/OnboardingModal';
 import ProfileModal from './components/ProfileModal';
@@ -202,6 +202,12 @@ export default function App() {
           onSwitchUser={() => {
             setShowProfileModal(false);
             setShowSwitchModal(true);
+          }}
+          onLogout={() => {
+            setLearnerToken('');
+            setLearner(null);
+            setShowProfileModal(false);
+            navigate('/login', { replace: true });
           }}
         />
       )}
