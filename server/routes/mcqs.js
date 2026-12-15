@@ -451,10 +451,10 @@ router.post('/parse-pdf', requireAdmin, requirePermission('can_upload'), upload.
     if (!req.file) return res.status(400).json({ error: 'Please upload a PDF file.' });
     const useAI = req.body.use_ai === 'true' || req.body.use_ai === true;
     const defaults = {
-      book: req.body.default_book || 'General Book',
-      unit: req.body.default_unit || 'General Unit',
-      chapter: req.body.default_chapter || 'General',
-      unit_topic: req.body.default_topic || 'General',
+      book: req.body.default_book || '',
+      unit: req.body.default_unit || '',
+      chapter: req.body.default_chapter || '',
+      unit_topic: req.body.default_topic || '',
       tags: req.body.default_tags ? String(req.body.default_tags).split(',') : ['General'],
     };
 
@@ -482,10 +482,10 @@ router.post('/parse-images', requireAdmin, requirePermission('can_upload'), uplo
       return res.status(400).json({ error: 'Please upload at least one image.' });
     }
     const defaults = {
-      book: req.body.default_book || 'General Book',
-      unit: req.body.default_unit || 'General Unit',
-      chapter: req.body.default_chapter || 'General',
-      unit_topic: req.body.default_topic || 'General',
+      book: req.body.default_book || '',
+      unit: req.body.default_unit || '',
+      chapter: req.body.default_chapter || '',
+      unit_topic: req.body.default_topic || '',
       tags: req.body.default_tags ? String(req.body.default_tags).split(',') : ['General'],
     };
 

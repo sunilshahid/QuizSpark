@@ -1,73 +1,65 @@
-# MCQ Master — Self-Hostable 50,000+ MCQ Platform
+# QuizSpark — Self-Hosted MCQ Practice, Exam & AI Study Platform
 
-A responsive (mobile, tablet, laptop/desktop) full-stack MCQ Practice, Custom Test, and Question Bank platform built with **React + Vite + Tailwind CSS**, **Node.js + Express**, and **PostgreSQL**, engineered to run smoothly on a **2 GB RAM AWS Lightsail instance** and share its REST API with a future mobile app.
+A responsive (mobile, tablet, desktop & PWA) full-stack MCQ Practice, Self-Test, Assigned Exam, Question Bank, and AI Study platform built with **React + Vite + Tailwind CSS**, **Node.js + Express**, and **PostgreSQL**, paired with a native **Jetpack Compose Android companion app** (`com.sunilshahid.quizspark`).
 
-## Key Features
-- **Zero-AI Core Runtime:** Practice Mode, Test Builder, Streak Celebrations, Progress Tracking, Admin RBAC, Bulk Regex Uploader, and Text-PDF extraction run **100% without AI API costs**. Optional Gemini Vision (`GEMINI_API_KEY`) is only used if an admin explicitly scans images or scanned PDFs.
-- **50,000+ MCQ PostgreSQL Performance:** Indexed `chapter`, `unit_topic`, and GIN-indexed `tags` (`Past Paper`, `General`, `Book Question`) with fast indexed ID sampling (never slow `ORDER BY RANDOM()` full-table scans) and 500-row batched bulk inserts.
-- **Gemini / NotebookLM-Style Streak Greetings:** Celebrates **3, 5, 10, 15, 20, 25, 30+** consecutive right answers with personalized greeting cards + subtle confetti and live score counters.
-- **Responsive Across All Screens:** Mobile sticky bottom navigation bar + touch-friendly choices, Tablet adaptive layout, Laptop/Desktop 2-column exam view with sticky Question Navigator.
-- **Admin Portal & Granular Permissions (`/admin`):**
-  - Role-Based Access Control: toggle `Upload MCQs`, `View Data & Progress`, and `Create Admins` individually per staff member.
-  - 3-Path Uploader (Bulk Regex Text, PDF, Images) feeding a **mandatory Verification Queue** where uploaders review, edit, fix warnings, and approve before saving to PostgreSQL.
-  - Learner Analytics Dashboard with search, individual chapter-by-chapter progress drill-down, and CSV export.
+## Core Features
 
-## Quick Deploy on 2 GB AWS Lightsail (Option A: Direct Ubuntu + PM2)
+### Student Experience
+- **Standalone `/login` Route & Profile Controls:** Dedicated sign-in / onboarding screen, username & password recovery, streak tracking, dark/light theme, and one-tap **Log Out** back to `/login`.
+- **Three Study Modes:**
+  - **Practice Mode:** Instant answer reveal, detailed explanations, milestone streak celebrations (3, 5, 10, 15, 20, 25, 30+), and optional per-question or total timers.
+  - **Self-Test Mode:** Timed custom exams with question flagging, navigator, and end-of-test grading + missed-question retry.
+  - **Assigned Tests:** Official tests published by instructors with live home banners, scorecards, and optional FCM push notifications.
+- **Cascading Category & Multi-Tag Filters:** Smart **Book → Unit → Chapter → Topic** dropdowns that automatically narrow options and hide empty levels, plus multi-select tag pills (`Book Question`, `General`, `Past Paper`, and custom tags).
+- **Sparkly Student AI Tutor (`/sparkly`):** Request-based student AI assistant with persistent chat history, progress-aware study coaching, 3 dynamic startup suggestions, up to 5 image uploads per message, and URL reload persistence.
+- **Progress Analytics (`/progress`):** Overall accuracy, streaks, weak-topic drill-down, recent test history, and attempt review.
 
-1. Upload and unzip `mcq-platform.zip` on your Lightsail Ubuntu instance:
-   ```bash
-   unzip mcq-platform.zip && cd mcq-platform
-   chmod +x deploy/lightsail-setup.sh
-   ./deploy/lightsail-setup.sh "YourStrongDbPassword123!"
-   ```
-2. Configure `.env`:
-   ```bash
-   cp .env.example .env
-   nano .env
-   ```
-   Update `DATABASE_URL` with your password, set a strong `JWT_SECRET`, and change `DEFAULT_ADMIN_PASSWORD`. (Leave `GEMINI_API_KEY` blank unless you want AI scanning for images/scanned PDFs.)
-3. Install, build, and launch:
-   ```bash
-   npm run install:all
-   npm run build
-   pm2 start server/index.js --name mcq-platform
-   pm2 save && pm2 startup
-   ```
-4. Enable Nginx reverse proxy (and optional free HTTPS via Certbot):
-   ```bash
-   sudo cp deploy/nginx.conf /etc/nginx/sites-available/mcq-platform
-   sudo ln -sf /etc/nginx/sites-available/mcq-platform /etc/nginx/sites-enabled/default
-   sudo nginx -t && sudo systemctl reload nginx
-   ```
-   For free HTTPS once your domain points to Lightsail:
-   ```bash
-   sudo apt-get install -y certbot python3-certbot-nginx
-   sudo certbot --nginx -d yourdomain.com
-   ```
+### Admin Portal (`/admin`)
+- **Granular Role-Based Access Control (RBAC):** Toggle `AI Assistant`, `Bookly LM`, `Upload MCQs`, `Manage Bank`, `Create Tests`, `View Test Results`, `View Data & Requests`, and `Create Admins` (Super Admin controlled).
+- **Live Red Notification Badges:** Real-time pending counts on **User Requests** and **Sparkly Portal** (plus a mobile menu indicator dot).
+- **Admin AI Assistant:** Full-screen Gemini workspace with SSE live streaming, thinking-level selector, stop button, persistent multi-turn chat history, cross-chat memory toggle, custom personas, image uploads (up to 10/request), and direct MCQ extraction to Drafts or Question Bank.
+- **Bookly LM (Shared NotebookLM-Style Workspace):** Powered by Gemini File Search (`fileSearchStores`), shared across all Bookly-enabled admins. Supports automatic **Ghostscript PDF compression** (~144 DPI / 50% JPEG quality for PDFs > 3 MB), automatic **PDF splitting** into ≤ 1.9 MB parts with background indexing, grouped collapsible part checkboxes (`metadataFilter`), 1-tap **Split** retry on failed parts, Office/PPTX/CSV/PDF/image uploads, grounded chat with citations, and inline MCQ generation/publishing.
+- **Sparkly Control Portal:** Global On/Off toggle, student model selector, default & per-student daily message limits, Approve / Reject / Revoke workflow, and usage stats.
+- **Bulk Import & Verification Queue:** Supports strict `===MCQ_START===` blocks, unwrapped `Q:/A:/B:/C:/D:/ANS:` blocks, standard numbered MCQs (with or without markdown bolding), PDFs, and images. **Chapter labeling is optional**—omit `CHAPTER:` whenever your subject organizes by Book, Unit, or Topic only.
+- **Drafts, Question Bank, Categories & Published Tests:** Full CRUD, cascading filters, custom test builder, and learner analytics with CSV export.
 
-## Quick Deploy with Docker Compose (Option B)
+## Quick Deploy with Docker Compose
+
 ```bash
 cp .env.example .env
-# Edit .env with your passwords/secrets
+# Edit .env with your DATABASE_URL, JWT_SECRET, DEFAULT_ADMIN_*, and optional GEMINI_API_KEY
 docker compose up -d --build
 ```
-The app will be live on port `4000` (put Nginx or Cloudflare in front for HTTPS).
 
-## Default Admin Login
-On first startup, the server auto-creates all tables, indexes, 18 sample MCQs, and 1 Super Admin using `DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD` from `.env` (defaults: `admin@mcqbank.com` / `ChangeMe123!`).
+The Dockerfile automatically installs **Ghostscript** (`apk add --no-cache ghostscript`) for Bookly LM PDF compression and serves the built React client + Express API on port `4000`.
 
-## AI Prompt for Generating Regex-Ready MCQs
-You can also copy this directly inside **Admin -> Upload & Verify -> Copy AI MCQ Prompt**:
+## Quick Deploy on Ubuntu + PM2
+
+```bash
+unzip quizspark-platform.zip && cd mcq-platform
+chmod +x deploy/lightsail-setup.sh
+./deploy/lightsail-setup.sh "YourStrongDbPassword123!"
+cp .env.example .env && nano .env
+npm run install:all
+npm run build
+pm2 start server/index.js --name quizspark
+pm2 save && pm2 startup
+```
+
+## AI Prompt for Generating Bulk-Import MCQs (No Chapter Required)
+
+Copy this prompt (also available inside **Admin → Bulk Import**). `BOOK`, `UNIT`, `CHAPTER`, and `TOPIC` are all optional—leave out `CHAPTER:` if you don't use chapter labels:
 
 ```text
-Generate 30 multiple-choice questions on the topic: "[CHAPTER / TOPIC NAME]".
+Generate 30 multiple-choice questions on the topic: "[UNIT / TOPIC NAME]".
 
-You MUST follow this EXACT plain-text format for every question so my automated regex parser can read it without errors. Do not add numbering, markdown bolding (**), bullet points, or any intro/outro text.
+You MUST follow this EXACT plain-text format for every question so my automated regex parser can read it without errors. Do not add numbering, markdown bolding (**), bullet points, or any intro/outro text. (CHAPTER is optional — omit it if your subject does not use chapters.)
 
 ===MCQ_START===
-CHAPTER: [Exact Chapter Name]
-UNIT: [Unit or Subtopic Name]
-TAGS: [Comma-separated list using ONLY: Past Paper, General, Book Question]
+BOOK: [Book Name]
+UNIT: [Unit Name]
+TOPIC: [Specific Topic Name]
+TAGS: [Comma-separated tags, e.g., Past Paper, Book Question, General]
 Q: [Write the full question text here on one line]
 A: [Option A text]
 B: [Option B text]
@@ -77,3 +69,7 @@ ANS: [Single uppercase letter ONLY: A, B, C, or D]
 EXP: [Clear 1-3 sentence explanation of why the correct option is right]
 ===MCQ_END===
 ```
+
+The regex parser also accepts:
+- **Unwrapped key-value blocks** (`Q: ...`, `A: ...`, `B: ...`, `C: ...`, `D: ...`, `ANS: ...`, `EXP: ...`) with or without `===MCQ_START===` and with or without `CHAPTER:`.
+- **Standard numbered MCQs** (`1. Question...`, `A) ...`, `B) ...`, `C) ...`, `D) ...`, `Answer: B`, `Explanation: ...`), including bold markdown labels like `**Q:**` or `**1.**`.
